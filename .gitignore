@@ -1,0 +1,19 @@
+# Build output
+bin/
+docker-tui
+
+# Test artifacts
+*.test
+*.out
+coverage.html
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
