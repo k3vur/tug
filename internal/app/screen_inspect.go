@@ -61,13 +61,18 @@ func (m Model) handleInspectKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// inspectKV renders a label-value pair with consistent alignment.
+func inspectKV(label, value string) string {
+	return ui.InspectLabelStyle.Render(label+":") + " " + ui.InspectValueStyle.Render(value)
+}
+
 func (m Model) viewInspect() string {
 	if m.inspectContainer == nil {
 		return "No container selected."
 	}
 	c := m.inspectContainer
 	stats := m.statsCache[c.ID]
-	sep := strings.Repeat("─", m.width)
+	sep := ui.TitleBarRuleStyle.Render(strings.Repeat("─", m.width))
 
 	var lines []string
 	lines = append(lines, ui.OverlayHeaderStyle.Render("INSPECT: "+c.Name))
@@ -75,59 +80,63 @@ func (m Model) viewInspect() string {
 
 	if m.inspectData == nil {
 		// Fallback: show basic info while loading
-		lines = append(lines, fmt.Sprintf("  ID:         %s", c.ShortID))
-		lines = append(lines, fmt.Sprintf("  Image:      %s", c.Image))
-		lines = append(lines, fmt.Sprintf("  Status:     %s", c.Status))
-		lines = append(lines, fmt.Sprintf("  State:      %s", ui.StatusStyle(c.State).Render(c.State)))
-		lines = append(lines, fmt.Sprintf("  Created:    %s", c.Created.Format(time.RFC3339)))
+		lines = append(lines, inspectKV("ID", c.ShortID))
+		lines = append(lines, inspectKV("Image", c.Image))
+		lines = append(lines, inspectKV("Status", c.Status))
+		lines = append(lines, inspectKV("State", ui.StatusStyle(c.State).Render(c.State)))
+		lines = append(lines, inspectKV("Created", c.Created.Format(time.RFC3339)))
 		lines = append(lines, "")
 		lines = append(lines, ui.FooterDescStyle.Render("  Loading inspect data..."))
 	} else {
 		d := m.inspectData
 
 		// Container info section
-		lines = append(lines, fmt.Sprintf("  ID:         %s", d.ID))
-		lines = append(lines, fmt.Sprintf("  Image:      %s", d.Image))
-		lines = append(lines, fmt.Sprintf("  Created:    %s", d.Created))
-		lines = append(lines, fmt.Sprintf("  Status:     %s", ui.StatusStyle(c.State).Render(d.Status)))
-		lines = append(lines, fmt.Sprintf("  Platform:   %s", d.Platform))
-		lines = append(lines, fmt.Sprintf("  Restart:    %s", d.RestartPolicy))
+		lines = append(lines, inspectKV("ID", d.ID))
+		lines = append(lines, inspectKV("Image", d.Image))
+		lines = append(lines, inspectKV("Created", d.Created))
+		lines = append(lines, inspectKV("Status", ui.StatusStyle(c.State).Render(d.Status)))
+		lines = append(lines, inspectKV("Platform", d.Platform))
+		lines = append(lines, inspectKV("Restart", d.RestartPolicy))
 
 		// Resources section
 		lines = append(lines, sep)
-		lines = append(lines, ui.TableHeaderStyle.Render("  RESOURCES"))
-		lines = append(lines, fmt.Sprintf("  CPU:        %s", ui.ResourceStyle(stats.CPUPercent).Render(fmt.Sprintf("%.1f%%", stats.CPUPercent))))
-		lines = append(lines, fmt.Sprintf("  Memory:     %s / %s (%s)", formatBytes(stats.MemUsage), formatBytes(stats.MemLimit), ui.ResourceStyle(stats.MemPercent).Render(fmt.Sprintf("%.1f%%", stats.MemPercent))))
-		lines = append(lines, fmt.Sprintf("  PIDs:       %d", stats.PIDs))
+		lines = append(lines, ui.InspectSectionStyle.Render("  RESOURCES"))
+		lines = append(lines, inspectKV("CPU", ui.ResourceStyle(stats.CPUPercent).Render(fmt.Sprintf("%.1f%%", stats.CPUPercent))))
+		memStr := fmt.Sprintf("%s / %s (%s)",
+			formatBytes(stats.MemUsage), formatBytes(stats.MemLimit),
+			ui.ResourceStyle(stats.MemPercent).Render(fmt.Sprintf("%.1f%%", stats.MemPercent)))
+		lines = append(lines, inspectKV("Memory", memStr))
+		lines = append(lines, inspectKV("PIDs", fmt.Sprintf("%d", stats.PIDs)))
 
 		// Network section
 		if len(d.Networks) > 0 {
 			lines = append(lines, sep)
-			lines = append(lines, ui.TableHeaderStyle.Render("  NETWORK"))
+			lines = append(lines, ui.InspectSectionStyle.Render("  NETWORK"))
 			for _, net := range d.Networks {
 				gw := ""
 				if net.Gateway != "" {
-					gw = fmt.Sprintf("    gateway: %s", net.Gateway)
+					gw = ui.FooterDescStyle.Render("  gw: " + net.Gateway)
 				}
-				lines = append(lines, fmt.Sprintf("  %-10s %s%s", net.Name, net.IP, gw))
+				lines = append(lines, inspectKV(net.Name, ui.InfoHighlightStyle.Render(net.IP)+gw))
 			}
 		}
 
 		// Ports section
 		if len(d.Ports) > 0 {
 			lines = append(lines, sep)
-			lines = append(lines, ui.TableHeaderStyle.Render("  PORTS"))
+			lines = append(lines, ui.InspectSectionStyle.Render("  PORTS"))
 			for _, p := range d.Ports {
-				lines = append(lines, fmt.Sprintf("  %s -> %s", p.ContainerPort, p.HostBinding))
+				lines = append(lines, inspectKV(p.ContainerPort, p.HostBinding))
 			}
 		}
 
 		// Mounts section
 		if len(d.Mounts) > 0 {
 			lines = append(lines, sep)
-			lines = append(lines, ui.TableHeaderStyle.Render("  MOUNTS"))
+			lines = append(lines, ui.InspectSectionStyle.Render("  MOUNTS"))
 			for _, mount := range d.Mounts {
-				lines = append(lines, fmt.Sprintf("  %s -> %s (%s)", mount.Source, mount.Destination, mount.Mode))
+				mode := ui.FooterDescStyle.Render(" (" + mount.Mode + ")")
+				lines = append(lines, "  "+ui.FooterDescStyle.Render(mount.Source)+" -> "+ui.InspectValueStyle.Render(mount.Destination)+mode)
 			}
 		}
 
@@ -136,26 +145,26 @@ func (m Model) viewInspect() string {
 			lines = append(lines, sep)
 			secretHint := ""
 			if !m.inspectShowSecret {
-				secretHint = ui.FooterDescStyle.Render("  (Ctrl-s to reveal secrets)")
+				secretHint = ui.FooterDescStyle.Render("  (Ctrl-s to reveal)")
 			} else {
 				secretHint = ui.WarnStyle.Render("  (secrets visible)")
 			}
-			lines = append(lines, ui.TableHeaderStyle.Render("  ENVIRONMENT")+secretHint)
+			lines = append(lines, ui.InspectSectionStyle.Render("  ENVIRONMENT")+secretHint)
 			for _, env := range d.EnvVars {
 				val := env.Value
 				if env.Sensitive && !m.inspectShowSecret {
-					val = "*****"
+					val = ui.DimTextStyle.Render("*****")
 				}
-				lines = append(lines, fmt.Sprintf("  %s=%s", env.Key, val))
+				lines = append(lines, "  "+ui.FooterDescStyle.Render(env.Key+"=")+(val))
 			}
 		}
 
 		// Compose section
 		if c.ComposeProject != "" {
 			lines = append(lines, sep)
-			lines = append(lines, ui.TableHeaderStyle.Render("  COMPOSE"))
-			lines = append(lines, fmt.Sprintf("  Project:    %s", c.ComposeProject))
-			lines = append(lines, fmt.Sprintf("  Service:    %s", c.ComposeService))
+			lines = append(lines, ui.InspectSectionStyle.Render("  COMPOSE"))
+			lines = append(lines, inspectKV("Project", c.ComposeProject))
+			lines = append(lines, inspectKV("Service", c.ComposeService))
 		}
 	}
 
@@ -178,12 +187,17 @@ func (m Model) viewInspect() string {
 		b.WriteString("\n")
 	}
 
-	footer := ui.FooterKeyStyle.Render("<l>") + ui.FooterDescStyle.Render("Logs") + " " +
-		ui.FooterKeyStyle.Render("<s>") + ui.FooterDescStyle.Render("Shell") + " " +
-		ui.FooterKeyStyle.Render("<x>") + ui.FooterDescStyle.Render("Stop") + " " +
-		ui.FooterKeyStyle.Render("<r>") + ui.FooterDescStyle.Render("Restart") + " " +
-		ui.FooterKeyStyle.Render("<Ctrl-s>") + ui.FooterDescStyle.Render("Secrets") + " " +
-		ui.FooterKeyStyle.Render("<Esc>") + ui.FooterDescStyle.Render("Back")
+	// Scroll position
+	scrollInfo := formatScrollPosition(m.inspectOffset, len(lines), viewH)
+	footer := ui.FooterKeyStyle.Render("l") + ui.FooterDescStyle.Render(" logs") + "  " +
+		ui.FooterKeyStyle.Render("s") + ui.FooterDescStyle.Render(" shell") + "  " +
+		ui.FooterKeyStyle.Render("x") + ui.FooterDescStyle.Render(" stop") + "  " +
+		ui.FooterKeyStyle.Render("r") + ui.FooterDescStyle.Render(" restart") + "  " +
+		ui.FooterKeyStyle.Render("Ctrl-s") + ui.FooterDescStyle.Render(" secrets") + "  " +
+		ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" back")
+	if scrollInfo != "" {
+		footer = ui.FooterDescStyle.Render(scrollInfo) + "  " + footer
+	}
 	b.WriteString(ui.FooterStyle.Render(footer))
 
 	return b.String()

@@ -802,12 +802,12 @@ func TestTableHeight(t *testing.T) {
 		height int
 		want   int
 	}{
-		// Full header mode (width>=80, height>=20): headerHeight=8, tableH = height-8-2
-		{"full mode normal", 120, 40, 30},
-		{"full mode 24 lines", 100, 24, 14},
-		// Compact header mode (width<80 or height<20): headerHeight=2, tableH = height-2-2
-		{"compact narrow", 60, 40, 36},
-		{"compact short", 120, 15, 11},
+		// headerHeight=2 (header + title bar), footer=2 (col header + footer)
+		// tableH = height - 2 - 2 = height - 4
+		{"normal wide", 120, 40, 36},
+		{"normal medium", 100, 24, 20},
+		{"narrow", 60, 40, 36},
+		{"short", 120, 15, 11},
 		// Edge cases (always at least 1)
 		{"small height", 120, 3, 1},
 		{"zero dimensions", 0, 0, 1},

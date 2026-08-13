@@ -14,34 +14,17 @@ type column struct {
 	width int
 }
 
-// isCompactHeader returns true when the terminal is too narrow or short for
-// the full multi-panel header. Compact mode uses a single-line header instead.
-func (m Model) isCompactHeader() bool {
-	return m.width < 80 || m.height < 20
-}
-
-// headerHeight returns the number of lines consumed by the header area.
-// In compact mode it returns 2 (single-line header + title bar).
-// In full mode it returns 8 (6-line header area + 1 blank + 1 title bar).
+// headerHeight returns the number of lines consumed by the header area
+// (header line + title bar).
 func (m Model) headerHeight() int {
-	if m.isCompactHeader() {
-		return 2
-	}
-	return 8
+	return 2
 }
 
 func (m Model) viewMain() string {
 	var b strings.Builder
 
-	compact := m.isCompactHeader()
-
-	if compact {
-		b.WriteString(m.renderHeader())
-		b.WriteString("\n")
-	} else {
-		b.WriteString(m.renderHeaderArea())
-		b.WriteString("\n")
-	}
+	b.WriteString(m.renderHeader())
+	b.WriteString("\n")
 	b.WriteString(m.renderTitleBar())
 	b.WriteString("\n")
 
@@ -71,7 +54,20 @@ func (m Model) viewMain() string {
 		b.WriteString(emptyStyle.Render(msg))
 	} else {
 		rendered := 0
+		prevAlive := true
 		for i := startIdx; i < len(m.filtered) && rendered < tableH; i++ {
+			alive := isContainerAlive(m.filtered[i].State)
+			// Insert separator between alive and non-alive groups when sorted by status
+			if prevAlive && !alive && m.sortField == SortStatus && rendered > 0 {
+				sep := "  " + ui.TitleBarRuleStyle.Render(strings.Repeat("─", max(0, m.width-2)))
+				b.WriteString(sep)
+				b.WriteString("\n")
+				rendered++
+				if rendered >= tableH {
+					break
+				}
+			}
+			prevAlive = alive
 			row := m.renderRow(i, i == m.cursor)
 			b.WriteString(row)
 			b.WriteString("\n")
@@ -111,124 +107,6 @@ func (m Model) runningCount() int {
 		}
 	}
 	return n
-}
-
-func (m Model) renderInfoPanel() string {
-	running := m.runningCount()
-
-	apiVersion := "-"
-	if m.client != nil {
-		apiVersion = m.client.APIVersion
-	}
-	if apiVersion == "" {
-		apiVersion = "-"
-	}
-
-	lines := []string{
-		ui.InfoLabelStyle.Render("Context: ") + ui.InfoHighlightStyle.Render(m.contextName),
-		ui.InfoLabelStyle.Render("Containers: ") + ui.InfoValueStyle.Render(fmt.Sprintf("%d/%d", running, len(m.containers))),
-		ui.InfoLabelStyle.Render("API: ") + ui.InfoValueStyle.Render(apiVersion),
-	}
-
-	return strings.Join(lines, "\n")
-}
-
-// renderShortcutsPanel renders the keyboard shortcut reference grid.
-// NOTE: Keep in sync with DefaultKeyMap() in keymap.go and viewHelp() in screen_help.go.
-func (m Model) renderShortcutsPanel() string {
-	const shortcutColWidth = 16 // visual width of left shortcut column
-
-	type shortcut struct {
-		key  string
-		desc string
-	}
-
-	col1 := []shortcut{
-		{"l", "Logs"},
-		{"s", "Shell"},
-		{"x", "Stop"},
-		{"r", "Restart"},
-		{"p", "Pause"},
-	}
-	col2 := []shortcut{
-		{"a", "Toggle All"},
-		{"i", "Toggle IDs"},
-		{"/", "Filter"},
-		{"d", "Delete"},
-		{"?", "Help"},
-		{"q", "Quit"},
-	}
-
-	maxRows := max(len(col1), len(col2))
-	lines := make([]string, maxRows)
-	for i := 0; i < maxRows; i++ {
-		var left, right string
-		if i < len(col1) {
-			left = ui.ShortcutKeyStyle.Render(fmt.Sprintf("<%s>", col1[i].key)) +
-				ui.ShortcutDescStyle.Render(" "+col1[i].desc)
-		}
-		if i < len(col2) {
-			right = ui.ShortcutKeyStyle.Render(fmt.Sprintf("<%s>", col2[i].key)) +
-				ui.ShortcutDescStyle.Render(" "+col2[i].desc)
-		}
-
-		leftWidth := lipgloss.Width(left)
-		if leftWidth < shortcutColWidth {
-			left += strings.Repeat(" ", shortcutColWidth-leftWidth)
-		}
-
-		lines[i] = left + "  " + right
-	}
-
-	return strings.Join(lines, "\n")
-}
-
-func (m Model) renderLogo() string {
-	logo := " _____  _   _  ___ \n" +
-		"|_   _|| | | |/ __|\n" +
-		"  | |  | |_| | (_ |\n" +
-		"  |_|   \\___/ \\___| "
-	return ui.LogoStyle.Render(logo)
-}
-
-func (m Model) renderHeaderArea() string {
-	info := m.renderInfoPanel()
-	shortcuts := m.renderShortcutsPanel()
-
-	// Pad info panel to 6 lines to match shortcuts height
-	infoLines := strings.Split(info, "\n")
-	for len(infoLines) < 6 {
-		infoLines = append(infoLines, "")
-	}
-	info = strings.Join(infoLines, "\n")
-
-	// Pad shortcuts panel to 6 lines
-	scLines := strings.Split(shortcuts, "\n")
-	for len(scLines) < 6 {
-		scLines = append(scLines, "")
-	}
-	shortcuts = strings.Join(scLines, "\n")
-
-	if m.width >= 100 {
-		logo := m.renderLogo()
-		// Pad logo to 6 lines
-		logoLines := strings.Split(logo, "\n")
-		for len(logoLines) < 6 {
-			logoLines = append(logoLines, "")
-		}
-		logo = strings.Join(logoLines, "\n")
-
-		return lipgloss.JoinHorizontal(lipgloss.Top,
-			" "+info+"  ",
-			shortcuts+"  ",
-			logo,
-		)
-	}
-
-	return lipgloss.JoinHorizontal(lipgloss.Top,
-		" "+info+"  ",
-		shortcuts,
-	)
 }
 
 func (m Model) renderTitleBar() string {
@@ -399,8 +277,11 @@ func (m Model) renderRow(idx int, selected bool) string {
 	}
 
 	row := m.formatRow(cols, values, styledValues)
-	if selected {
+	switch {
+	case selected:
 		row = ui.SelectedRowStyle.Render(row)
+	case idx%2 == 1:
+		row = ui.AltRowStyle.Render(row)
 	}
 
 	return cursor + row

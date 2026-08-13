@@ -70,6 +70,12 @@ func disableColors() {
 	LogLevelWarnStyle = lipgloss.NewStyle()
 	LogLevelDebugStyle = lipgloss.NewStyle()
 
+	AltRowStyle = lipgloss.NewStyle()
+
+	InspectLabelStyle = lipgloss.NewStyle().Width(14).Align(lipgloss.Right)
+	InspectValueStyle = lipgloss.NewStyle()
+	InspectSectionStyle = lipgloss.NewStyle().Bold(true)
+
 	TitleBarStyle = lipgloss.NewStyle().Bold(true)
 	TitleBarRuleStyle = lipgloss.NewStyle()
 }
@@ -276,6 +282,22 @@ var LogoStyle = lipgloss.NewStyle().
 var (
 	DimRowStyle  = lipgloss.NewStyle().Foreground(ColorDimGray)
 	DimTextStyle = lipgloss.NewStyle().Foreground(ColorDimGray)
+)
+
+// Alternating row background
+var (
+	ColorAltRowBg = lipgloss.Color("#1e1e34")
+	AltRowStyle   = lipgloss.NewStyle().Background(ColorAltRowBg)
+)
+
+// Inspect view styles
+var (
+	InspectLabelStyle = lipgloss.NewStyle().
+				Foreground(ColorDimGray).
+				Width(14).
+				Align(lipgloss.Right)
+	InspectValueStyle   = lipgloss.NewStyle().Foreground(ColorWhite)
+	InspectSectionStyle = lipgloss.NewStyle().Foreground(ColorCyan).Bold(true)
 )
 
 // Log level styles
