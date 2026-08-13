@@ -36,9 +36,14 @@ func (c *Client) ListContainers(ctx context.Context, all bool) ([]ContainerInfo,
 		ports := formatPorts(ctr.Ports)
 		started := time.Unix(ctr.Created, 0)
 
+		shortID := ctr.ID
+		if len(shortID) > 12 {
+			shortID = shortID[:12]
+		}
+
 		info := ContainerInfo{
 			ID:             ctr.ID,
-			ShortID:        ctr.ID[:12],
+			ShortID:        shortID,
 			Name:           name,
 			Image:          shortenImage(ctr.Image),
 			Status:         ctr.Status,
