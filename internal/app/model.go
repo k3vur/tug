@@ -83,8 +83,17 @@ type Model struct {
 	logCh          chan docker.LogLine // persistent log channel
 
 	// Inspect state
-	inspectContainer *docker.ContainerInfo
-	inspectOffset    int
+	inspectContainer  *docker.ContainerInfo
+	inspectOffset     int
+	inspectData       *InspectData
+	inspectShowSecret bool
+
+	// Log search state
+	logSearching     bool
+	logSearchInput   textinput.Model
+	logSearchText    string
+	logSearchMatches []int // line indices that match
+	logSearchIdx     int   // current match index (-1 = none)
 
 	// Confirm dialog
 	confirm *ConfirmAction
@@ -113,17 +122,25 @@ func NewModel(client *docker.Client) Model {
 	ti.TextStyle = ui.FilterInputStyle
 	ti.CharLimit = 100
 
+	si := textinput.New()
+	si.Prompt = "/"
+	si.PromptStyle = ui.FilterPromptStyle
+	si.TextStyle = ui.FilterInputStyle
+	si.CharLimit = 200
+
 	return Model{
-		client:      client,
-		connected:   false,
-		statsCache:  make(map[string]docker.StatSnapshot),
-		sortField:   SortName,
-		sortAsc:     true,
-		logFollow:   true,
-		logWrap:     true,
-		filterInput: ti,
-		keys:        DefaultKeyMap(),
-		screen:      ScreenMain,
+		client:         client,
+		connected:      false,
+		statsCache:     make(map[string]docker.StatSnapshot),
+		sortField:      SortName,
+		sortAsc:        true,
+		logFollow:      true,
+		logWrap:        true,
+		filterInput:    ti,
+		logSearchInput: si,
+		logSearchIdx:   -1,
+		keys:           DefaultKeyMap(),
+		screen:         ScreenMain,
 	}
 }
 
@@ -256,6 +273,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			fetchContainers(m.client, m.showStopped),
 			clearNotificationAfter(4*time.Second),
 		)
+
+	case InspectDataMsg:
+		if msg.Err == nil && m.inspectContainer != nil && msg.ContainerID == m.inspectContainer.ID {
+			m.inspectData = msg.Data
+		}
+		return m, nil
 
 	case ClearNotificationMsg:
 		m.notification = ""
@@ -400,7 +423,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if sel := m.selectedContainer(); sel != nil {
 			m.inspectContainer = sel
 			m.inspectOffset = 0
+			m.inspectData = nil
+			m.inspectShowSecret = false
 			m.screen = ScreenInspect
+			return m, fetchInspectData(m.client, sel.ID)
 		}
 		return m, nil
 
@@ -485,15 +511,63 @@ func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleLogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// If search input is active, delegate to search handler
+	if m.logSearching {
+		return m.handleLogSearchKey(msg)
+	}
+
 	maxOff := max(0, len(m.logLines)-m.logViewHeight())
 	switch msg.String() {
-	case "esc", "q":
+	case "esc":
+		if m.logSearchText != "" {
+			// First esc clears search
+			m.logSearchText = ""
+			m.logSearchInput.SetValue("")
+			m.logSearchMatches = nil
+			m.logSearchIdx = -1
+			return m, nil
+		}
 		m.screen = ScreenMain
 		if m.logCancel != nil {
 			m.logCancel()
 			m.logCancel = nil
 			m.logCtxVal = nil
 			m.logCh = nil
+		}
+		return m, nil
+	case "q":
+		m.screen = ScreenMain
+		m.logSearchText = ""
+		m.logSearchInput.SetValue("")
+		m.logSearchMatches = nil
+		m.logSearchIdx = -1
+		if m.logCancel != nil {
+			m.logCancel()
+			m.logCancel = nil
+			m.logCtxVal = nil
+			m.logCh = nil
+		}
+		return m, nil
+	case "/":
+		m.logSearching = true
+		m.logSearchInput.SetValue(m.logSearchText)
+		m.logSearchInput.Focus()
+		return m, m.logSearchInput.Focus()
+	case "n":
+		// Next search match
+		if len(m.logSearchMatches) > 0 {
+			m.logSearchIdx = (m.logSearchIdx + 1) % len(m.logSearchMatches)
+			m.scrollToSearchMatch()
+		}
+		return m, nil
+	case "N":
+		// Previous search match
+		if len(m.logSearchMatches) > 0 {
+			m.logSearchIdx--
+			if m.logSearchIdx < 0 {
+				m.logSearchIdx = len(m.logSearchMatches) - 1
+			}
+			m.scrollToSearchMatch()
 		}
 		return m, nil
 	case "f":
@@ -537,10 +611,74 @@ func (m Model) handleLogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) handleLogSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.logSearching = false
+		m.logSearchInput.Blur()
+		return m, nil
+	case "enter":
+		m.logSearching = false
+		m.logSearchText = m.logSearchInput.Value()
+		m.logSearchInput.Blur()
+		m.updateLogSearchMatches()
+		// Jump to first match if any
+		if len(m.logSearchMatches) > 0 {
+			m.logSearchIdx = 0
+			m.scrollToSearchMatch()
+		}
+		return m, nil
+	default:
+		var cmd tea.Cmd
+		m.logSearchInput, cmd = m.logSearchInput.Update(msg)
+		// Live search update
+		m.logSearchText = m.logSearchInput.Value()
+		m.updateLogSearchMatches()
+		if len(m.logSearchMatches) > 0 {
+			m.logSearchIdx = 0
+			m.scrollToSearchMatch()
+		} else {
+			m.logSearchIdx = -1
+		}
+		return m, cmd
+	}
+}
+
+func (m *Model) updateLogSearchMatches() {
+	m.logSearchMatches = nil
+	m.logSearchIdx = -1
+	if m.logSearchText == "" {
+		return
+	}
+	query := strings.ToLower(m.logSearchText)
+	for i, line := range m.logLines {
+		if strings.Contains(strings.ToLower(line), query) {
+			m.logSearchMatches = append(m.logSearchMatches, i)
+		}
+	}
+}
+
+func (m *Model) scrollToSearchMatch() {
+	if m.logSearchIdx < 0 || m.logSearchIdx >= len(m.logSearchMatches) {
+		return
+	}
+	matchLine := m.logSearchMatches[m.logSearchIdx]
+	viewH := m.logViewHeight()
+	// Center the match in the viewport
+	m.logOffset = max(0, matchLine-viewH/2)
+	maxOff := max(0, len(m.logLines)-viewH)
+	if m.logOffset > maxOff {
+		m.logOffset = maxOff
+	}
+	m.logFollow = false
+}
+
 func (m Model) handleInspectKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "q":
 		m.screen = ScreenMain
+		m.inspectData = nil
+		m.inspectShowSecret = false
 		return m, nil
 	case "j", "down":
 		m.inspectOffset++
@@ -549,6 +687,22 @@ func (m Model) handleInspectKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.inspectOffset > 0 {
 			m.inspectOffset--
 		}
+		return m, nil
+	case "g", "home":
+		m.inspectOffset = 0
+		return m, nil
+	case "G", "end":
+		// Will be clamped by view
+		m.inspectOffset = 99999
+		return m, nil
+	case "ctrl+d":
+		m.inspectOffset += max(1, (m.height-2)/2)
+		return m, nil
+	case "ctrl+u":
+		m.inspectOffset = max(0, m.inspectOffset-max(1, (m.height-2)/2))
+		return m, nil
+	case "ctrl+s":
+		m.inspectShowSecret = !m.inspectShowSecret
 		return m, nil
 	case "l":
 		if m.inspectContainer != nil {
@@ -729,10 +883,20 @@ func titleCase(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
+// Minimum terminal dimensions for usable display.
+const (
+	minWidth  = 60
+	minHeight = 10
+)
+
 // View renders the current screen.
 func (m Model) View() string {
 	if m.width == 0 || m.height == 0 {
 		return ""
+	}
+
+	if m.width < minWidth || m.height < minHeight {
+		return m.viewTooSmall()
 	}
 
 	if !m.connected {
@@ -749,6 +913,15 @@ func (m Model) View() string {
 	default:
 		return m.viewMain()
 	}
+}
+
+func (m Model) viewTooSmall() string {
+	msg := fmt.Sprintf("Terminal too small (need %dx%d, have %dx%d)", minWidth, minHeight, m.width, m.height)
+	style := lipgloss.NewStyle().
+		Width(m.width).
+		Height(m.height).
+		Align(lipgloss.Center, lipgloss.Center)
+	return style.Render(msg)
 }
 
 func (m Model) viewDisconnected() string {
@@ -1086,11 +1259,26 @@ func (m Model) viewLogs() string {
 
 	end := min(offset+viewH, len(m.logLines))
 
+	// Build set of matching lines for fast lookup
+	matchLineSet := make(map[int]bool, len(m.logSearchMatches))
+	for _, idx := range m.logSearchMatches {
+		matchLineSet[idx] = true
+	}
+	// Current match line
+	currentMatchLine := -1
+	if m.logSearchIdx >= 0 && m.logSearchIdx < len(m.logSearchMatches) {
+		currentMatchLine = m.logSearchMatches[m.logSearchIdx]
+	}
+
 	rendered := 0
 	for i := offset; i < end && rendered < viewH; i++ {
 		line := m.logLines[i]
 		if !m.logWrap && len(line) > m.width {
 			line = line[:m.width-1] + "…"
+		}
+		// Highlight search matches
+		if m.logSearchText != "" && matchLineSet[i] {
+			line = highlightSearchMatches(line, m.logSearchText, i == currentMatchLine)
 		}
 		b.WriteString(line)
 		b.WriteString("\n")
@@ -1101,12 +1289,69 @@ func (m Model) viewLogs() string {
 		rendered++
 	}
 
-	footer := ui.FooterKeyStyle.Render("<f>") + ui.FooterDescStyle.Render("Follow") + " " +
-		ui.FooterKeyStyle.Render("<w>") + ui.FooterDescStyle.Render("Wrap") + " " +
-		ui.FooterKeyStyle.Render("<Esc>") + ui.FooterDescStyle.Render("Back")
-	b.WriteString(ui.FooterStyle.Render(footer))
+	switch {
+	case m.logSearching:
+		searchInfo := ""
+		if len(m.logSearchMatches) > 0 {
+			searchInfo = ui.FooterDescStyle.Render(fmt.Sprintf(" (%d/%d)", m.logSearchIdx+1, len(m.logSearchMatches)))
+		} else if m.logSearchText != "" {
+			searchInfo = ui.ErrorStyle.Render(" (no matches)")
+		}
+		b.WriteString(m.logSearchInput.View() + searchInfo)
+	case m.logSearchText != "":
+		searchStatus := ui.FooterKeyStyle.Render("/") +
+			ui.FilterInputStyle.Render(m.logSearchText)
+		if len(m.logSearchMatches) > 0 {
+			idx := m.logSearchIdx + 1
+			if idx < 1 {
+				idx = 1
+			}
+			searchStatus += ui.FooterDescStyle.Render(fmt.Sprintf(" (%d/%d)", idx, len(m.logSearchMatches)))
+		}
+		searchStatus += "  " + ui.FooterKeyStyle.Render("n") + ui.FooterDescStyle.Render("/") +
+			ui.FooterKeyStyle.Render("N") + ui.FooterDescStyle.Render(" next/prev") +
+			"  " + ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" clear")
+		b.WriteString(ui.FooterStyle.Render(searchStatus))
+	default:
+		footer := ui.FooterKeyStyle.Render("<f>") + ui.FooterDescStyle.Render("Follow") + " " +
+			ui.FooterKeyStyle.Render("<w>") + ui.FooterDescStyle.Render("Wrap") + " " +
+			ui.FooterKeyStyle.Render("</>") + ui.FooterDescStyle.Render("Search") + " " +
+			ui.FooterKeyStyle.Render("<Esc>") + ui.FooterDescStyle.Render("Back")
+		b.WriteString(ui.FooterStyle.Render(footer))
+	}
 
 	return b.String()
+}
+
+// highlightSearchMatches highlights occurrences of query in line using yellow background.
+func highlightSearchMatches(line, query string, isCurrentMatch bool) string {
+	if query == "" {
+		return line
+	}
+	lower := strings.ToLower(line)
+	lowerQuery := strings.ToLower(query)
+
+	var result strings.Builder
+	lastIdx := 0
+	for {
+		idx := strings.Index(lower[lastIdx:], lowerQuery)
+		if idx == -1 {
+			result.WriteString(line[lastIdx:])
+			break
+		}
+		idx += lastIdx
+		// Write text before match
+		result.WriteString(line[lastIdx:idx])
+		// Write highlighted match
+		matchText := line[idx : idx+len(query)]
+		if isCurrentMatch {
+			result.WriteString(ui.SearchCurrentMatchStyle.Render(matchText))
+		} else {
+			result.WriteString(ui.SearchMatchStyle.Render(matchText))
+		}
+		lastIdx = idx + len(query)
+	}
+	return result.String()
 }
 
 func (m Model) viewInspect() string {
@@ -1115,34 +1360,106 @@ func (m Model) viewInspect() string {
 	}
 	c := m.inspectContainer
 	stats := m.statsCache[c.ID]
+	sep := strings.Repeat("─", m.width)
 
 	var lines []string
 	lines = append(lines, ui.OverlayHeaderStyle.Render("INSPECT: "+c.Name))
-	lines = append(lines, strings.Repeat("─", m.width))
-	lines = append(lines, fmt.Sprintf("  ID:         %s", c.ShortID))
-	lines = append(lines, fmt.Sprintf("  Image:      %s", c.Image))
-	lines = append(lines, fmt.Sprintf("  Status:     %s", c.Status))
-	lines = append(lines, fmt.Sprintf("  State:      %s", ui.StatusStyle(c.State).Render(c.State)))
-	lines = append(lines, fmt.Sprintf("  Created:    %s", c.Created.Format(time.RFC3339)))
-	lines = append(lines, fmt.Sprintf("  Ports:      %s", c.Ports))
-	lines = append(lines, "")
-	lines = append(lines, strings.Repeat("─", m.width))
-	lines = append(lines, "  RESOURCES")
-	lines = append(lines, fmt.Sprintf("  CPU:        %.1f%%", stats.CPUPercent))
-	lines = append(lines, fmt.Sprintf("  Memory:     %s / %s (%.1f%%)", formatBytes(stats.MemUsage), formatBytes(stats.MemLimit), stats.MemPercent))
-	lines = append(lines, fmt.Sprintf("  PIDs:       %d", stats.PIDs))
-	if c.ComposeProject != "" {
+	lines = append(lines, sep)
+
+	if m.inspectData == nil {
+		// Fallback: show basic info while loading
+		lines = append(lines, fmt.Sprintf("  ID:         %s", c.ShortID))
+		lines = append(lines, fmt.Sprintf("  Image:      %s", c.Image))
+		lines = append(lines, fmt.Sprintf("  Status:     %s", c.Status))
+		lines = append(lines, fmt.Sprintf("  State:      %s", ui.StatusStyle(c.State).Render(c.State)))
+		lines = append(lines, fmt.Sprintf("  Created:    %s", c.Created.Format(time.RFC3339)))
 		lines = append(lines, "")
-		lines = append(lines, strings.Repeat("─", m.width))
-		lines = append(lines, "  COMPOSE")
-		lines = append(lines, fmt.Sprintf("  Project:    %s", c.ComposeProject))
-		lines = append(lines, fmt.Sprintf("  Service:    %s", c.ComposeService))
+		lines = append(lines, ui.FooterDescStyle.Render("  Loading inspect data..."))
+	} else {
+		d := m.inspectData
+
+		// Container info section
+		lines = append(lines, fmt.Sprintf("  ID:         %s", d.ID))
+		lines = append(lines, fmt.Sprintf("  Image:      %s", d.Image))
+		lines = append(lines, fmt.Sprintf("  Created:    %s", d.Created))
+		lines = append(lines, fmt.Sprintf("  Status:     %s", ui.StatusStyle(c.State).Render(d.Status)))
+		lines = append(lines, fmt.Sprintf("  Platform:   %s", d.Platform))
+		lines = append(lines, fmt.Sprintf("  Restart:    %s", d.RestartPolicy))
+
+		// Resources section
+		lines = append(lines, sep)
+		lines = append(lines, ui.TableHeaderStyle.Render("  RESOURCES"))
+		lines = append(lines, fmt.Sprintf("  CPU:        %s", ui.ResourceStyle(stats.CPUPercent).Render(fmt.Sprintf("%.1f%%", stats.CPUPercent))))
+		lines = append(lines, fmt.Sprintf("  Memory:     %s / %s (%s)", formatBytes(stats.MemUsage), formatBytes(stats.MemLimit), ui.ResourceStyle(stats.MemPercent).Render(fmt.Sprintf("%.1f%%", stats.MemPercent))))
+		lines = append(lines, fmt.Sprintf("  PIDs:       %d", stats.PIDs))
+
+		// Network section
+		if len(d.Networks) > 0 {
+			lines = append(lines, sep)
+			lines = append(lines, ui.TableHeaderStyle.Render("  NETWORK"))
+			for _, net := range d.Networks {
+				gw := ""
+				if net.Gateway != "" {
+					gw = fmt.Sprintf("    gateway: %s", net.Gateway)
+				}
+				lines = append(lines, fmt.Sprintf("  %-10s %s%s", net.Name, net.IP, gw))
+			}
+		}
+
+		// Ports section
+		if len(d.Ports) > 0 {
+			lines = append(lines, sep)
+			lines = append(lines, ui.TableHeaderStyle.Render("  PORTS"))
+			for _, p := range d.Ports {
+				lines = append(lines, fmt.Sprintf("  %s -> %s", p.ContainerPort, p.HostBinding))
+			}
+		}
+
+		// Mounts section
+		if len(d.Mounts) > 0 {
+			lines = append(lines, sep)
+			lines = append(lines, ui.TableHeaderStyle.Render("  MOUNTS"))
+			for _, mount := range d.Mounts {
+				lines = append(lines, fmt.Sprintf("  %s -> %s (%s)", mount.Source, mount.Destination, mount.Mode))
+			}
+		}
+
+		// Environment section
+		if len(d.EnvVars) > 0 {
+			lines = append(lines, sep)
+			secretHint := ""
+			if !m.inspectShowSecret {
+				secretHint = ui.FooterDescStyle.Render("  (Ctrl-s to reveal secrets)")
+			} else {
+				secretHint = ui.WarnStyle.Render("  (secrets visible)")
+			}
+			lines = append(lines, ui.TableHeaderStyle.Render("  ENVIRONMENT")+secretHint)
+			for _, env := range d.EnvVars {
+				val := env.Value
+				if env.Sensitive && !m.inspectShowSecret {
+					val = "*****"
+				}
+				lines = append(lines, fmt.Sprintf("  %s=%s", env.Key, val))
+			}
+		}
+
+		// Compose section
+		if c.ComposeProject != "" {
+			lines = append(lines, sep)
+			lines = append(lines, ui.TableHeaderStyle.Render("  COMPOSE"))
+			lines = append(lines, fmt.Sprintf("  Project:    %s", c.ComposeProject))
+			lines = append(lines, fmt.Sprintf("  Service:    %s", c.ComposeService))
+		}
 	}
+
 	lines = append(lines, "")
 
 	viewH := m.height - 2
 	maxOff := max(0, len(lines)-viewH)
-	start := min(m.inspectOffset, maxOff)
+	if m.inspectOffset > maxOff {
+		m.inspectOffset = maxOff
+	}
+	start := m.inspectOffset
 	end := min(start+viewH, len(lines))
 
 	var b strings.Builder
@@ -1158,6 +1475,7 @@ func (m Model) viewInspect() string {
 		ui.FooterKeyStyle.Render("<s>") + ui.FooterDescStyle.Render("Shell") + " " +
 		ui.FooterKeyStyle.Render("<x>") + ui.FooterDescStyle.Render("Stop") + " " +
 		ui.FooterKeyStyle.Render("<r>") + ui.FooterDescStyle.Render("Restart") + " " +
+		ui.FooterKeyStyle.Render("<Ctrl-s>") + ui.FooterDescStyle.Render("Secrets") + " " +
 		ui.FooterKeyStyle.Render("<Esc>") + ui.FooterDescStyle.Render("Back")
 	b.WriteString(ui.FooterStyle.Render(footer))
 

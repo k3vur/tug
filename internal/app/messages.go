@@ -66,5 +66,12 @@ type ConnErrMsg struct {
 	Err error
 }
 
+// InspectDataMsg carries the parsed inspect data for a container.
+type InspectDataMsg struct {
+	ContainerID string
+	Data        *InspectData
+	Err         error
+}
+
 // ConnOKMsg indicates the Docker daemon is reachable.
 type ConnOKMsg struct{}

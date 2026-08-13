@@ -84,6 +84,20 @@ func clearNotificationAfter(d time.Duration) tea.Cmd {
 	})
 }
 
+// fetchInspectData fetches and parses the full inspect data for a container.
+func fetchInspectData(client *docker.Client, containerID string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		resp, err := client.InspectContainer(ctx, containerID)
+		if err != nil {
+			return InspectDataMsg{ContainerID: containerID, Err: err}
+		}
+		data := parseInspectData(resp)
+		return InspectDataMsg{ContainerID: containerID, Data: data}
+	}
+}
+
 // listenForEvent waits for a single event from the shared event channel
 // and returns it as a message. This is called repeatedly to keep listening.
 func listenForEvent(eventCh <-chan docker.DockerEvent) tea.Cmd {
