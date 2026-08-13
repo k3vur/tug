@@ -53,6 +53,18 @@ func disableColors() {
 
 	SearchMatchStyle = lipgloss.NewStyle().Bold(true)
 	SearchCurrentMatchStyle = lipgloss.NewStyle().Bold(true).Underline(true)
+
+	InfoLabelStyle = lipgloss.NewStyle().Width(13).Align(lipgloss.Right)
+	InfoValueStyle = lipgloss.NewStyle()
+	InfoHighlightStyle = lipgloss.NewStyle().Bold(true)
+
+	ShortcutKeyStyle = lipgloss.NewStyle().Bold(true)
+	ShortcutDescStyle = lipgloss.NewStyle()
+
+	LogoStyle = lipgloss.NewStyle().Bold(true)
+
+	TitleBarStyle = lipgloss.NewStyle().Bold(true)
+	TitleBarRuleStyle = lipgloss.NewStyle()
 }
 
 // Colors
@@ -221,4 +233,44 @@ var (
 				Background(lipgloss.Color("#ffff00")).
 				Foreground(lipgloss.Color("#000000")).
 				Bold(true)
+)
+
+// Info panel styles (header area)
+var (
+	InfoLabelStyle = lipgloss.NewStyle().
+			Foreground(ColorDimGray).
+			Width(13).
+			Align(lipgloss.Right)
+
+	InfoValueStyle = lipgloss.NewStyle().
+			Foreground(ColorWhite)
+
+	InfoHighlightStyle = lipgloss.NewStyle().
+				Foreground(ColorCyan).
+				Bold(true)
+)
+
+// Shortcuts panel styles (header area)
+var (
+	ShortcutKeyStyle = lipgloss.NewStyle().
+				Foreground(ColorCyan).
+				Bold(true)
+
+	ShortcutDescStyle = lipgloss.NewStyle().
+				Foreground(ColorDimGray)
+)
+
+// LogoStyle is the style for the ASCII art logo in the header area.
+var LogoStyle = lipgloss.NewStyle().
+	Foreground(ColorCyan).
+	Bold(true)
+
+// Title bar styles
+var (
+	TitleBarStyle = lipgloss.NewStyle().
+			Foreground(ColorWhite).
+			Bold(true)
+
+	TitleBarRuleStyle = lipgloss.NewStyle().
+				Foreground(ColorDimGray)
 )

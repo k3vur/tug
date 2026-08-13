@@ -153,6 +153,7 @@ func NewModel(client *docker.Client) Model {
 		statsCache:        make(map[string]docker.StatSnapshot),
 		sortField:         SortName,
 		sortAsc:           true,
+		showStopped:       true,
 		logFollow:         true,
 		logWrap:           true,
 		logShowTimestamps: true,
@@ -530,7 +531,9 @@ func (m Model) selectedContainer() *docker.ContainerInfo {
 }
 
 func (m Model) tableHeight() int {
-	return max(1, m.height-3)
+	// headerHeight() is defined in screen_main.go (varies by compact/full mode).
+	// Subtract: header area + title bar (headerHeight) + column header + footer (+2).
+	return max(1, m.height-m.headerHeight()-2)
 }
 
 func (m Model) logViewHeight() int {

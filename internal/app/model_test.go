@@ -5,10 +5,76 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/k3vur/tug/internal/docker"
 )
+
+func TestFormatRow_TruncatesLongValues(t *testing.T) {
+	longName := strings.Repeat("x", 100)
+	cols := []column{
+		{"NAME", 20},
+		{"IMAGE", 20},
+		{"STATUS", 12},
+	}
+	values := map[string]string{
+		"NAME":   longName,
+		"IMAGE":  "nginx:latest",
+		"STATUS": "running",
+	}
+	styledValues := map[string]string{
+		"NAME":   longName,
+		"IMAGE":  "nginx:latest",
+		"STATUS": "running",
+	}
+
+	m := Model{}
+	row := m.formatRow(cols, values, styledValues)
+
+	// The NAME column (width 20) should be truncated: 19 chars + "…"
+	// Check that the row doesn't contain the full 100-char name
+	if strings.Contains(row, longName) {
+		t.Errorf("formatRow should truncate long NAME, but found full 100-char value in row")
+	}
+
+	// Check the truncated name appears (first 19 chars + ellipsis)
+	truncated := longName[:19] + "…"
+	if !strings.Contains(row, truncated) {
+		t.Errorf("formatRow should contain truncated name %q, got row: %q", truncated, row)
+	}
+
+	// Verify total visual width doesn't exceed sum of column widths + separators
+	// Use rune count since truncation uses "…" which is multibyte in UTF-8
+	expectedMaxWidth := 20 + 20 + 12 + 2 // cols + 2 separators (spaces between 3 cols)
+	runeWidth := utf8.RuneCountInString(row)
+	if runeWidth > expectedMaxWidth {
+		t.Errorf("formatRow visual width = %d runes, exceeds expected max %d; row: %q", runeWidth, expectedMaxWidth, row)
+	}
+}
+
+func TestVisibleColumns_FitsTerminalWidth(t *testing.T) {
+	widths := []int{80, 100, 120, 200}
+	for _, w := range widths {
+		t.Run(fmt.Sprintf("width_%d", w), func(t *testing.T) {
+			m := Model{width: w}
+			cols := m.visibleColumns()
+
+			totalColWidth := 0
+			for _, col := range cols {
+				totalColWidth += col.width
+			}
+
+			overhead := 2 + len(cols) - 1 // cursor prefix + column separators
+			totalWidth := totalColWidth + overhead
+
+			if totalWidth > w {
+				t.Errorf("visibleColumns at width %d: total width %d (cols=%d + overhead=%d) exceeds terminal width",
+					w, totalWidth, totalColWidth, overhead)
+			}
+		})
+	}
+}
 
 func TestFormatBytes(t *testing.T) {
 	tests := []struct {
@@ -732,21 +798,29 @@ func TestLogOffsetZeroWhenFewLines(t *testing.T) {
 func TestTableHeight(t *testing.T) {
 	tests := []struct {
 		name   string
+		width  int
 		height int
 		want   int
 	}{
-		{"normal height", 40, 37},
-		{"small height", 3, 1},
-		{"zero height", 0, 1},
-		{"height 1", 1, 1},
+		// Full header mode (width>=80, height>=20): headerHeight=8, tableH = height-8-2
+		{"full mode normal", 120, 40, 30},
+		{"full mode 24 lines", 100, 24, 14},
+		// Compact header mode (width<80 or height<20): headerHeight=2, tableH = height-2-2
+		{"compact narrow", 60, 40, 36},
+		{"compact short", 120, 15, 11},
+		// Edge cases (always at least 1)
+		{"small height", 120, 3, 1},
+		{"zero dimensions", 0, 0, 1},
+		{"height 1", 60, 1, 1},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := Model{height: tt.height}
+			m := Model{width: tt.width, height: tt.height}
 			got := m.tableHeight()
 			if got != tt.want {
-				t.Errorf("tableHeight() with height=%d: got %d, want %d", tt.height, got, tt.want)
+				t.Errorf("tableHeight() with width=%d height=%d: got %d, want %d",
+					tt.width, tt.height, got, tt.want)
 			}
 		})
 	}
@@ -1605,7 +1679,7 @@ func TestStripTimestamp_TimezoneOffset(t *testing.T) {
 
 // --- Filter result count in footer ---
 
-func TestRenderFooter_ShowsFilterCount(t *testing.T) {
+func TestRenderFooter_ShowsFilterInfo(t *testing.T) {
 	m := Model{
 		containers: []docker.ContainerInfo{
 			{ID: "aaa", Name: "nginx"},
@@ -1622,8 +1696,14 @@ func TestRenderFooter_ShowsFilterCount(t *testing.T) {
 	}
 
 	footer := m.renderFooter()
-	if !strings.Contains(footer, "showing 1 of 3") {
-		t.Errorf("renderFooter with active filter should contain 'showing 1 of 3', got: %q", footer)
+	if !strings.Contains(footer, "Filter:") {
+		t.Errorf("renderFooter with active filter should contain 'Filter:', got: %q", footer)
+	}
+	if !strings.Contains(footer, "nginx") {
+		t.Errorf("renderFooter with active filter should contain filter text 'nginx', got: %q", footer)
+	}
+	if !strings.Contains(footer, "Esc") {
+		t.Errorf("renderFooter with active filter should contain 'Esc' hint, got: %q", footer)
 	}
 }
 

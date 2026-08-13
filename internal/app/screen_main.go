@@ -14,11 +14,35 @@ type column struct {
 	width int
 }
 
+// isCompactHeader returns true when the terminal is too narrow or short for
+// the full multi-panel header. Compact mode uses a single-line header instead.
+func (m Model) isCompactHeader() bool {
+	return m.width < 80 || m.height < 20
+}
+
+// headerHeight returns the number of lines consumed by the header area.
+// In compact mode it returns 2 (single-line header + title bar).
+// In full mode it returns 8 (6-line header area + 1 blank + 1 title bar).
+func (m Model) headerHeight() int {
+	if m.isCompactHeader() {
+		return 2
+	}
+	return 8
+}
+
 func (m Model) viewMain() string {
 	var b strings.Builder
 
-	header := m.renderHeader()
-	b.WriteString(header)
+	compact := m.isCompactHeader()
+
+	if compact {
+		b.WriteString(m.renderHeader())
+		b.WriteString("\n")
+	} else {
+		b.WriteString(m.renderHeaderArea())
+		b.WriteString("\n")
+	}
+	b.WriteString(m.renderTitleBar())
 	b.WriteString("\n")
 
 	colHeader := m.renderColumnHeader()
@@ -40,7 +64,7 @@ func (m Model) viewMain() string {
 			emptyMsg += "       Press 'a' to show stopped containers.\n"
 		}
 		b.WriteString(ui.FooterDescStyle.Render(emptyMsg))
-		for i := 0; i < tableH-4; i++ {
+		for i := 0; i < max(0, tableH-4); i++ {
 			b.WriteString("\n")
 		}
 	} else {
@@ -77,17 +101,159 @@ func (m Model) viewMain() string {
 	return b.String()
 }
 
+func (m Model) runningCount() int {
+	n := 0
+	for _, c := range m.containers {
+		if c.State == "running" {
+			n++
+		}
+	}
+	return n
+}
+
+func (m Model) renderInfoPanel() string {
+	running := m.runningCount()
+
+	apiVersion := "-"
+	if m.client != nil {
+		apiVersion = m.client.APIVersion
+	}
+	if apiVersion == "" {
+		apiVersion = "-"
+	}
+
+	lines := []string{
+		ui.InfoLabelStyle.Render("Context: ") + ui.InfoHighlightStyle.Render(m.contextName),
+		ui.InfoLabelStyle.Render("Containers: ") + ui.InfoValueStyle.Render(fmt.Sprintf("%d/%d", running, len(m.containers))),
+		ui.InfoLabelStyle.Render("API: ") + ui.InfoValueStyle.Render(apiVersion),
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// renderShortcutsPanel renders the keyboard shortcut reference grid.
+// NOTE: Keep in sync with DefaultKeyMap() in keymap.go and viewHelp() in screen_help.go.
+func (m Model) renderShortcutsPanel() string {
+	const shortcutColWidth = 16 // visual width of left shortcut column
+
+	type shortcut struct {
+		key  string
+		desc string
+	}
+
+	col1 := []shortcut{
+		{"l", "Logs"},
+		{"s", "Shell"},
+		{"x", "Stop"},
+		{"r", "Restart"},
+		{"p", "Pause"},
+	}
+	col2 := []shortcut{
+		{"a", "Toggle All"},
+		{"i", "Toggle IDs"},
+		{"/", "Filter"},
+		{"d", "Delete"},
+		{"?", "Help"},
+		{"q", "Quit"},
+	}
+
+	maxRows := max(len(col1), len(col2))
+	lines := make([]string, maxRows)
+	for i := 0; i < maxRows; i++ {
+		var left, right string
+		if i < len(col1) {
+			left = ui.ShortcutKeyStyle.Render(fmt.Sprintf("<%s>", col1[i].key)) +
+				ui.ShortcutDescStyle.Render(" "+col1[i].desc)
+		}
+		if i < len(col2) {
+			right = ui.ShortcutKeyStyle.Render(fmt.Sprintf("<%s>", col2[i].key)) +
+				ui.ShortcutDescStyle.Render(" "+col2[i].desc)
+		}
+
+		leftWidth := lipgloss.Width(left)
+		if leftWidth < shortcutColWidth {
+			left += strings.Repeat(" ", shortcutColWidth-leftWidth)
+		}
+
+		lines[i] = left + "  " + right
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) renderLogo() string {
+	logo := " _____  _   _  ___ \n" +
+		"|_   _|| | | |/ __|\n" +
+		"  | |  | |_| | (_ |\n" +
+		"  |_|   \\___/ \\___| "
+	return ui.LogoStyle.Render(logo)
+}
+
+func (m Model) renderHeaderArea() string {
+	info := m.renderInfoPanel()
+	shortcuts := m.renderShortcutsPanel()
+
+	// Pad info panel to 6 lines to match shortcuts height
+	infoLines := strings.Split(info, "\n")
+	for len(infoLines) < 6 {
+		infoLines = append(infoLines, "")
+	}
+	info = strings.Join(infoLines, "\n")
+
+	// Pad shortcuts panel to 6 lines
+	scLines := strings.Split(shortcuts, "\n")
+	for len(scLines) < 6 {
+		scLines = append(scLines, "")
+	}
+	shortcuts = strings.Join(scLines, "\n")
+
+	if m.width >= 100 {
+		logo := m.renderLogo()
+		// Pad logo to 6 lines
+		logoLines := strings.Split(logo, "\n")
+		for len(logoLines) < 6 {
+			logoLines = append(logoLines, "")
+		}
+		logo = strings.Join(logoLines, "\n")
+
+		return lipgloss.JoinHorizontal(lipgloss.Top,
+			" "+info+"  ",
+			shortcuts+"  ",
+			logo,
+		)
+	}
+
+	return lipgloss.JoinHorizontal(lipgloss.Top,
+		" "+info+"  ",
+		shortcuts,
+	)
+}
+
+func (m Model) renderTitleBar() string {
+	ctx := m.contextName
+
+	var titleText string
+	if m.filterText != "" && !m.filtering {
+		titleText = fmt.Sprintf(" Containers (%s) [%d/%d ~%s]",
+			ctx, len(m.filtered), len(m.containers), m.filterText)
+	} else {
+		titleText = fmt.Sprintf(" Containers (%s) [%d]", ctx, len(m.filtered))
+	}
+
+	title := ui.TitleBarStyle.Render(titleText)
+	titleWidth := lipgloss.Width(title)
+
+	ruleWidth := max(0, m.width-titleWidth-1)
+	rule := ui.TitleBarRuleStyle.Render(" " + strings.Repeat("─", ruleWidth))
+
+	return title + rule
+}
+
 func (m Model) renderHeader() string {
 	title := ui.HeaderStyle.Render("TUG")
 	ctx := ui.HeaderContextStyle.Render("ctx: " + m.contextName)
 
-	running := 0
-	for _, c := range m.containers {
-		if c.State == "running" {
-			running++
-		}
-	}
-	count := ui.HeaderCountStyle.Render(fmt.Sprintf("Containers: %d running", running))
+	count := ui.HeaderCountStyle.Render(fmt.Sprintf("Containers: %d running", m.runningCount()))
 
 	if m.notification != "" {
 		var notifStyle lipgloss.Style
@@ -154,7 +320,8 @@ func (m Model) visibleColumns() []column {
 		}
 	}
 
-	flexSpace := max(10, w-fixedWidth-4)
+	overhead := 2 + len(cols) - 1 // cursor prefix + column separators
+	flexSpace := max(10, w-fixedWidth-overhead)
 	for i := range cols {
 		if cols[i].width == 0 {
 			cols[i].width = flexSpace / 2
@@ -222,10 +389,15 @@ func (m Model) formatRow(cols []column, values, styledValues map[string]string) 
 		case values == nil:
 			text = col.name
 		case styledValues != nil && styledValues[name] != "":
-			text = styledValues[name]
-			rawLen := len(values[name])
-			if rawLen < col.width {
-				text += strings.Repeat(" ", col.width-rawLen)
+			rawVal := values[name]
+			rawLen := len(rawVal)
+			if rawLen > col.width && col.width > 1 {
+				text = rawVal[:col.width-1] + "…"
+			} else {
+				text = styledValues[name]
+				if rawLen < col.width {
+					text += strings.Repeat(" ", col.width-rawLen)
+				}
 			}
 			parts = append(parts, text)
 			continue
@@ -243,32 +415,39 @@ func (m Model) formatRow(cols []column, values, styledValues map[string]string) 
 }
 
 func (m Model) renderFooter() string {
-	if m.filterText != "" && !m.filtering {
-		return ui.FooterStyle.Render(
-			ui.FooterKeyStyle.Render(fmt.Sprintf("Filter (showing %d of %d): ", len(m.filtered), len(m.containers))) +
-				ui.FilterInputStyle.Render(m.filterText) +
-				"  " + ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" clear"),
-		)
+	var left string
+	if sel := m.selectedContainer(); sel != nil {
+		left = ui.FooterKeyStyle.Render("<" + sel.Name + ">")
 	}
 
-	hints := []struct{ key, desc string }{
-		{"l", "Logs"},
-		{"s", "Shell"},
-		{"x", "Stop"},
-		{"r", "Restart"},
-		{"d", "Delete"},
-		{"/", "Filter"},
-		{"?", "Help"},
+	var right string
+	if m.notification != "" {
+		var notifStyle lipgloss.Style
+		switch m.notificationLvl {
+		case "success":
+			notifStyle = ui.NotifSuccessStyle
+		case "error":
+			notifStyle = ui.NotifErrorStyle
+		default:
+			notifStyle = ui.NotifInfoStyle
+		}
+		right = notifStyle.Render(m.notification)
+	} else if m.filterText != "" && !m.filtering {
+		right = ui.FooterKeyStyle.Render("Filter: ") +
+			ui.FilterInputStyle.Render(m.filterText) +
+			"  " + ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" clear")
 	}
 
-	var parts []string
-	for _, h := range hints {
-		parts = append(parts, ui.FooterKeyStyle.Render("<"+h.key+">")+ui.FooterDescStyle.Render(h.desc))
+	if !m.showStopped {
+		if right != "" {
+			right += "  "
+		}
+		right += ui.WarnStyle.Render("[RUNNING]")
 	}
 
-	all := strings.Join(parts, " ")
-	if m.showStopped {
-		all += "  " + ui.WarnStyle.Render("[ALL]")
-	}
-	return ui.FooterStyle.Render(all)
+	leftWidth := lipgloss.Width(left)
+	rightWidth := lipgloss.Width(right)
+	spacing := max(1, m.width-leftWidth-rightWidth-2)
+
+	return ui.FooterStyle.Render(left + strings.Repeat(" ", spacing) + right)
 }
