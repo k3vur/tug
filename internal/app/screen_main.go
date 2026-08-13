@@ -136,16 +136,7 @@ func (m Model) renderHeader() string {
 	count := ui.HeaderCountStyle.Render(fmt.Sprintf("Containers: %d running", m.runningCount()))
 
 	if m.notification != "" {
-		var notifStyle lipgloss.Style
-		switch m.notificationLvl {
-		case "success":
-			notifStyle = ui.NotifSuccessStyle
-		case "error":
-			notifStyle = ui.NotifErrorStyle
-		default:
-			notifStyle = ui.NotifInfoStyle
-		}
-		count = notifStyle.Render(m.notification)
+		count = ui.NotifStyle(m.notificationLvl).Render(m.notification)
 	}
 
 	spaces1 := max(1, (m.width/2)-lipgloss.Width(title)-lipgloss.Width(ctx)/2)
@@ -241,11 +232,7 @@ func (m Model) renderRow(idx int, selected bool) string {
 	if alive {
 		values["CPU"] = fmt.Sprintf("%.1f%%", stats.CPUPercent)
 		values["MEM"] = formatBytes(stats.MemUsage)
-		if !c.Started.IsZero() {
-			values["UPTIME"] = formatDuration(time.Since(c.Started))
-		} else {
-			values["UPTIME"] = formatDuration(time.Since(c.Created))
-		}
+		values["UPTIME"] = formatDuration(time.Since(c.Created))
 	} else {
 		values["CPU"] = "--"
 		values["MEM"] = "--"
@@ -299,6 +286,26 @@ func (m Model) renderRow(idx int, selected bool) string {
 	return cursor + row
 }
 
+// truncateToWidth truncates s to fit within maxWidth display columns,
+// appending "…" if truncated. Uses rune iteration for correct multi-byte handling.
+func truncateToWidth(s string, maxWidth int) string {
+	if lipgloss.Width(s) <= maxWidth {
+		return s
+	}
+	var b strings.Builder
+	w := 0
+	for _, r := range s {
+		rw := lipgloss.Width(string(r))
+		if w+rw > maxWidth-1 { // leave room for "…"
+			break
+		}
+		b.WriteRune(r)
+		w += rw
+	}
+	b.WriteString("…")
+	return b.String()
+}
+
 func (m Model) formatRow(cols []column, values, styledValues map[string]string) string {
 	var parts []string
 	for _, col := range cols {
@@ -316,13 +323,13 @@ func (m Model) formatRow(cols []column, values, styledValues map[string]string) 
 			text = col.name
 		case styledValues != nil && styledValues[name] != "":
 			rawVal := values[name]
-			rawLen := len(rawVal)
-			if rawLen > col.width && col.width > 1 {
-				text = rawVal[:col.width-1] + "…"
+			rawWidth := lipgloss.Width(rawVal)
+			if rawWidth > col.width && col.width > 1 {
+				text = truncateToWidth(rawVal, col.width)
 			} else {
 				text = styledValues[name]
-				if rawLen < col.width {
-					text += strings.Repeat(" ", col.width-rawLen)
+				if rawWidth < col.width {
+					text += strings.Repeat(" ", col.width-rawWidth)
 				}
 			}
 			parts = append(parts, text)
@@ -331,10 +338,12 @@ func (m Model) formatRow(cols []column, values, styledValues map[string]string) 
 			text = values[name]
 		}
 
-		if len(text) > col.width && col.width > 1 {
-			text = text[:col.width-1] + "…"
+		textWidth := lipgloss.Width(text)
+		if textWidth > col.width && col.width > 1 {
+			text = truncateToWidth(text, col.width)
+			textWidth = lipgloss.Width(text)
 		}
-		text += strings.Repeat(" ", max(0, col.width-len(text)))
+		text += strings.Repeat(" ", max(0, col.width-textWidth))
 		parts = append(parts, text)
 	}
 	return strings.Join(parts, " ")
@@ -351,16 +360,7 @@ func (m Model) renderFooter() string {
 
 	var right string
 	if m.notification != "" {
-		var notifStyle lipgloss.Style
-		switch m.notificationLvl {
-		case "success":
-			notifStyle = ui.NotifSuccessStyle
-		case "error":
-			notifStyle = ui.NotifErrorStyle
-		default:
-			notifStyle = ui.NotifInfoStyle
-		}
-		right = notifStyle.Render(m.notification)
+		right = ui.NotifStyle(m.notificationLvl).Render(m.notification)
 	} else if m.filterText != "" && !m.filtering {
 		right = ui.FooterKeyStyle.Render("Filter: ") +
 			ui.FilterInputStyle.Render(m.filterText) +

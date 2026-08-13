@@ -34,7 +34,6 @@ func (c *Client) ListContainers(ctx context.Context, all bool) ([]ContainerInfo,
 		}
 
 		ports := formatPorts(ctr.Ports)
-		started := time.Unix(ctr.Created, 0)
 
 		shortID := ctr.ID
 		if len(shortID) > 12 {
@@ -50,7 +49,6 @@ func (c *Client) ListContainers(ctx context.Context, all bool) ([]ContainerInfo,
 			State:          string(ctr.State),
 			Ports:          ports,
 			Created:        time.Unix(ctr.Created, 0),
-			Started:        started,
 			ComposeProject: ctr.Labels["com.docker.compose.project"],
 			ComposeService: ctr.Labels["com.docker.compose.service"],
 		}

@@ -9,6 +9,10 @@ import (
 	"github.com/k3vur/tug/internal/ui"
 )
 
+// maxInspectOffset is a safety cap for the inspect scroll offset.
+// The view clamps to actual content length, but this prevents unbounded drift.
+const maxInspectOffset = 500
+
 func (m Model) handleInspectKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "q":
@@ -17,7 +21,7 @@ func (m Model) handleInspectKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.inspectShowSecret = false
 		return m, nil
 	case "j", "down":
-		m.inspectOffset++
+		m.inspectOffset = min(m.inspectOffset+1, maxInspectOffset)
 		return m, nil
 	case "k", "up":
 		if m.inspectOffset > 0 {
@@ -29,10 +33,10 @@ func (m Model) handleInspectKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "G", "end":
 		// Will be clamped by view
-		m.inspectOffset = 99999
+		m.inspectOffset = maxInspectOffset
 		return m, nil
 	case "ctrl+d":
-		m.inspectOffset += max(1, (m.height-2)/2)
+		m.inspectOffset = min(m.inspectOffset+max(1, (m.height-2)/2), maxInspectOffset)
 		return m, nil
 	case "ctrl+u":
 		m.inspectOffset = max(0, m.inspectOffset-max(1, (m.height-2)/2))

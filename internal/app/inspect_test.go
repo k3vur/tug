@@ -18,9 +18,15 @@ func TestIsSecretEnvVar(t *testing.T) {
 		{"API_TOKEN", true},
 		{"AWS_SECRET_ACCESS_KEY", true},
 		{"CREDENTIALS_FILE", true},
-		{"MY_KEY_ID", true},
 		{"PATH", false},
 		{"HOME", false},
+		// Previously false-positive: KEY as substring
+		{"MY_KEY_ID", false},
+		{"KEYBOARD_LAYOUT", false},
+		// Suffix _KEY should still match
+		{"SSH_KEY", true},
+		{"API_KEY", true},
+		{"ENCRYPTION_KEYS", true},
 	}
 
 	for _, tt := range tests {

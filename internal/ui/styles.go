@@ -236,6 +236,18 @@ var (
 	NotifInfoStyle    = lipgloss.NewStyle().Foreground(ColorYellow)
 )
 
+// NotifStyle returns the notification style for a given level ("success", "error", or default "info").
+func NotifStyle(level string) lipgloss.Style {
+	switch level {
+	case "success":
+		return NotifSuccessStyle
+	case "error":
+		return NotifErrorStyle
+	default:
+		return NotifInfoStyle
+	}
+}
+
 // Search match styles
 var (
 	SearchMatchStyle = lipgloss.NewStyle().

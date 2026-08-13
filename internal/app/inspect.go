@@ -59,14 +59,22 @@ type InspectEnvVar struct {
 	Sensitive bool
 }
 
-// secretPatterns lists substrings in env var names that indicate secrets.
-var secretPatterns = []string{"PASSWORD", "SECRET", "TOKEN", "KEY", "CREDENTIALS"}
+// secretSubstrings are broad patterns that always indicate secrets.
+var secretSubstrings = []string{"PASSWORD", "SECRET", "TOKEN", "CREDENTIALS"}
+
+// secretSuffixes match env var names ending with these (e.g. API_KEY, SSH_KEY).
+var secretSuffixes = []string{"_KEY", "_KEYS"}
 
 // isSecretEnvVar checks if an environment variable name suggests a secret value.
 func isSecretEnvVar(name string) bool {
 	upper := strings.ToUpper(name)
-	for _, pattern := range secretPatterns {
+	for _, pattern := range secretSubstrings {
 		if strings.Contains(upper, pattern) {
+			return true
+		}
+	}
+	for _, suffix := range secretSuffixes {
+		if strings.HasSuffix(upper, suffix) {
 			return true
 		}
 	}

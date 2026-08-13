@@ -12,7 +12,6 @@ type ContainerInfo struct {
 	State   string // running, exited, paused, restarting, dead, created, removing
 	Ports   string
 	Created time.Time
-	Started time.Time
 
 	// Compose metadata
 	ComposeProject string
