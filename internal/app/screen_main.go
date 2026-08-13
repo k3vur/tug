@@ -352,10 +352,10 @@ func (m Model) formatRow(cols []column, values, styledValues map[string]string) 
 func (m Model) renderFooter() string {
 	var left string
 	if sel := m.selectedContainer(); sel != nil {
-		left = ui.FooterKeyStyle.Render("<" + sel.Name + ">")
 		if len(m.filtered) > 1 {
-			left += " " + ui.FooterDescStyle.Render(fmt.Sprintf("[%d/%d]", m.cursor+1, len(m.filtered)))
+			left = ui.FooterDescStyle.Render(fmt.Sprintf("[%d/%d]", m.cursor+1, len(m.filtered))) + " "
 		}
+		left += ui.FooterKeyStyle.Render("<" + sel.Name + ">")
 	}
 
 	var right string
