@@ -1,4 +1,4 @@
-# Docker TUI -- UX Specification
+# Tug -- UX Specification
 
 **Version:** 1.0
 **Date:** 2026-02-23
@@ -84,7 +84,7 @@ simultaneously. Press `Esc` to clear the filter and dismiss the bar. Press
 
 ```
 +----------------------------------------------------------------------+
-| DOCKER TUI       ctx: rancher-desktop     Containers: 7 running      |
+| TUG       ctx: rancher-desktop     Containers: 7 running      |
 |----------------------------------------------------------------------|
 |  NAME              IMAGE            STATUS     PORTS    CPU  MEM  UP |
 |  ------------------------------------------------------------------- |
@@ -529,7 +529,7 @@ When there are zero containers (either none running, or none at all):
 
 ```
 +----------------------------------------------------------------------+
-| DOCKER TUI       ctx: rancher-desktop     Containers: 0 running      |
+| TUG       ctx: rancher-desktop     Containers: 0 running      |
 |----------------------------------------------------------------------|
 |  NAME              IMAGE            STATUS     PORTS    CPU  MEM  UP |
 |  ------------------------------------------------------------------- |
@@ -577,7 +577,7 @@ Color coding:
 ## 10. Configuration (Optional)
 
 The TUI should work perfectly with zero configuration. For users who want to
-customize, a YAML config file at `~/.config/docker-tui/config.yaml`:
+customize, a YAML config file at `~/.config/tug/config.yaml`:
 
 ```yaml
 # All fields are optional. These are the defaults.
@@ -641,7 +641,7 @@ secrets:
 This is the complete keybinding reference, suitable for printing or a man page.
 
 ```
-DOCKER TUI -- KEYBOARD REFERENCE
+TUG -- KEYBOARD REFERENCE
 
 MAIN VIEW
   Navigation

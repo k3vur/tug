@@ -1,4 +1,4 @@
-# Docker TUI -- Technical Architecture Document
+# Tug -- Technical Architecture Document
 
 ## 1. Language & Framework
 
@@ -79,7 +79,7 @@ The Model is a **value type** (Bubble Tea convention). Pointer receivers are use
 ### 3.3 Package Structure
 
 ```
-docker-tui/
+tug/
 |-- main.go                     # Entry point: parse flags, create docker.Client, run tea.Program
 |-- go.mod / go.sum             # Module: github.com/k3vur/tug
 |-- Makefile                    # build, run, clean, test, lint, fmt, vet, check targets
@@ -510,7 +510,7 @@ All rendering is done in `model.go` via `View()` dispatching to `viewMain()`, `v
 
 ```
 +----------------------------------------------------------------------+
-| DOCKER TUI       ctx: rancher-desktop     Containers: 7 running      |
+| TUG       ctx: rancher-desktop     Containers: 7 running      |
 |----------------------------------------------------------------------|
 |  NAME              IMAGE            STATUS     UPTIME  PORTS  CPU MEM|
 |> api-server        myapp:latest     running    3h      8080   2% 128M|
@@ -660,7 +660,7 @@ Tab auto-complete works for command names and for `:sort` column arguments.
 ### 9.1 Build
 
 ```makefile
-BINARY_NAME := docker-tui
+BINARY_NAME := tug
 LDFLAGS := -s -w \
     -X github.com/k3vur/tug/internal/version.Version=$(VERSION) \
     -X github.com/k3vur/tug/internal/version.Commit=$(COMMIT) \

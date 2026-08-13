@@ -78,7 +78,7 @@ func (m Model) viewMain() string {
 }
 
 func (m Model) renderHeader() string {
-	title := ui.HeaderStyle.Render("DOCKER TUI")
+	title := ui.HeaderStyle.Render("TUG")
 	ctx := ui.HeaderContextStyle.Render("ctx: " + m.contextName)
 
 	running := 0

@@ -25,7 +25,7 @@ func run() error {
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Printf("docker-tui %s (%s) built %s\n", version.Version, version.Commit, version.Date)
+		fmt.Printf("tug %s (%s) built %s\n", version.Version, version.Commit, version.Date)
 		return nil
 	}
 

@@ -1,4 +1,4 @@
-# Docker TUI -- Development Plan
+# Tug -- Development Plan
 
 ## Process (every round)
 

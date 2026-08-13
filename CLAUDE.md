@@ -1,9 +1,9 @@
-# docker-tui Development Guide
+# tug Development Guide
 
 ## Quick Commands
 
 ```
-make build    # Build binary to bin/docker-tui
+make build    # Build binary to bin/tug
 make run      # Build and run
 make test     # Run tests with race detector and coverage
 make lint     # Run golangci-lint

@@ -1,4 +1,4 @@
-# Docker TUI -- Implementation Reference
+# Tug -- Implementation Reference
 
 ## Overview
 
@@ -13,7 +13,7 @@ A k9s-style terminal UI for managing Docker containers, built for users who've s
 ## Project Structure
 
 ```
-docker-tui/
+tug/
 ├── main.go                          # Entry point: flags, client init, tea.Program
 ├── go.mod / go.sum                  # Module: github.com/k3vur/tug
 ├── Makefile                         # build, run, clean, test, lint, fmt, vet, check targets
@@ -273,7 +273,7 @@ ID column toggled separately with `i`.
 ### Missing from UX Spec
 | Feature | Priority | Notes |
 |---------|----------|-------|
-| Config file | Low | `~/.config/docker-tui/config.yaml` for keybindings, refresh intervals, etc. |
+| Config file | Low | `~/.config/tug/config.yaml` for keybindings, refresh intervals, etc. |
 | Mouse click on rows | Low | Mouse wheel scrolling works via Bubble Tea |
 | Sort direction indicator in UX spec style | Low | Currently uses `^`/`v` which matches spec |
 | Transient notification for "container disappeared" | Low | Spec section 8.3 |
@@ -300,16 +300,16 @@ ID column toggled separately with `i`.
 ```bash
 # Build
 make build
-# or: go build -o docker-tui .
+# or: go build -o tug .
 
 # Run
-./bin/docker-tui
+./bin/tug
 
 # Run with specific Docker host
-./bin/docker-tui --docker-host unix:///path/to/docker.sock
+./bin/tug --docker-host unix:///path/to/docker.sock
 
 # Version
-./bin/docker-tui --version
+./bin/tug --version
 
 # Build with version info
 make build

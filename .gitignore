@@ -1,6 +1,6 @@
 # Build output
 bin/
-docker-tui
+tug
 
 # Test artifacts
 *.test
