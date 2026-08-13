@@ -13,9 +13,9 @@ func TestFormatPorts(t *testing.T) {
 		want  string
 	}{
 		{
-			name:  "empty returns dash",
+			name:  "empty returns blank",
 			ports: nil,
-			want:  "--",
+			want:  "",
 		},
 		{
 			name: "single public port",
@@ -76,6 +76,52 @@ func TestShortenImage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
+			got := shortenImage(tt.input)
+			if got != tt.want {
+				t.Errorf("shortenImage(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestShortenImage_RegistryPrefixes(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{"ghcr.io/org/image:v1", "org/image:v1"},
+		{"gcr.io/project/image:latest", "project/image:latest"},
+		{"registry.k8s.io/kube-proxy:v1.28", "kube-proxy:v1.28"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			got := shortenImage(tt.input)
+			if got != tt.want {
+				t.Errorf("shortenImage(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestShortenImage_BareSha256(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "long bare sha256 truncated",
+			input: "sha256:bc6c1e09a843da7191a25631adb08537bdcf0ee8c188bcb55ca",
+			want:  "sha256:bc6c1e09a843",
+		},
+		{
+			name:  "short bare sha256 unchanged",
+			input: "sha256:abc123",
+			want:  "sha256:abc123",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			got := shortenImage(tt.input)
 			if got != tt.want {
 				t.Errorf("shortenImage(%q) = %q, want %q", tt.input, got, tt.want)

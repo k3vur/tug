@@ -63,6 +63,9 @@ func disableColors() {
 
 	LogoStyle = lipgloss.NewStyle().Bold(true)
 
+	DimRowStyle = lipgloss.NewStyle()
+	DimTextStyle = lipgloss.NewStyle()
+
 	TitleBarStyle = lipgloss.NewStyle().Bold(true)
 	TitleBarRuleStyle = lipgloss.NewStyle()
 }
@@ -264,6 +267,12 @@ var (
 var LogoStyle = lipgloss.NewStyle().
 	Foreground(ColorCyan).
 	Bold(true)
+
+// Dim row style for stopped/exited containers
+var (
+	DimRowStyle  = lipgloss.NewStyle().Foreground(ColorDimGray)
+	DimTextStyle = lipgloss.NewStyle().Foreground(ColorDimGray)
+)
 
 // Title bar styles
 var (

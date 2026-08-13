@@ -331,20 +331,39 @@ func (m Model) visibleColumns() []column {
 	return cols
 }
 
+// isContainerAlive returns true for containers that are actively running or
+// transitioning (paused, restarting). These containers have meaningful stats.
+func isContainerAlive(state string) bool {
+	return state == "running" || state == "paused" || state == "restarting"
+}
+
 func (m Model) renderRow(idx int, selected bool) string {
 	c := &m.filtered[idx]
 	cols := m.visibleColumns()
 	stats := m.statsCache[c.ID]
+	alive := isContainerAlive(c.State)
 
 	values := make(map[string]string)
 	values["NAME"] = c.Name
 	values["IMAGE"] = c.Image
 	values["STATUS"] = c.State
 	values["PORTS"] = c.Ports
-	values["CPU"] = fmt.Sprintf("%.1f%%", stats.CPUPercent)
-	values["MEM"] = formatBytes(stats.MemUsage)
-	values["UPTIME"] = formatDuration(time.Since(c.Created))
 	values["ID"] = c.ShortID
+
+	// Show stats and uptime only for alive containers
+	if alive {
+		values["CPU"] = fmt.Sprintf("%.1f%%", stats.CPUPercent)
+		values["MEM"] = formatBytes(stats.MemUsage)
+		if !c.Started.IsZero() {
+			values["UPTIME"] = formatDuration(time.Since(c.Started))
+		} else {
+			values["UPTIME"] = formatDuration(time.Since(c.Created))
+		}
+	} else {
+		values["CPU"] = "--"
+		values["MEM"] = "--"
+		values["UPTIME"] = "--"
+	}
 
 	styledValues := make(map[string]string)
 	for k, v := range values {
@@ -352,11 +371,23 @@ func (m Model) renderRow(idx int, selected bool) string {
 		case "STATUS":
 			styledValues[k] = ui.StatusStyle(c.State).Render(v)
 		case "CPU":
-			styledValues[k] = ui.ResourceStyle(stats.CPUPercent).Render(v)
+			if alive {
+				styledValues[k] = ui.ResourceStyle(stats.CPUPercent).Render(v)
+			} else {
+				styledValues[k] = ui.DimTextStyle.Render(v)
+			}
 		case "MEM":
-			styledValues[k] = ui.ResourceStyle(stats.MemPercent).Render(v)
+			if alive {
+				styledValues[k] = ui.ResourceStyle(stats.MemPercent).Render(v)
+			} else {
+				styledValues[k] = ui.DimTextStyle.Render(v)
+			}
 		default:
-			styledValues[k] = v
+			if !alive && !selected {
+				styledValues[k] = ui.DimRowStyle.Render(v)
+			} else {
+				styledValues[k] = v
+			}
 		}
 	}
 
@@ -436,6 +467,14 @@ func (m Model) renderFooter() string {
 		right = ui.FooterKeyStyle.Render("Filter: ") +
 			ui.FilterInputStyle.Render(m.filterText) +
 			"  " + ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" clear")
+	}
+
+	// Show contextual key hints when no notification or filter is active
+	if right == "" {
+		right = ui.FooterKeyStyle.Render("l") + ui.FooterDescStyle.Render(" logs") + "  " +
+			ui.FooterKeyStyle.Render("s") + ui.FooterDescStyle.Render(" shell") + "  " +
+			ui.FooterKeyStyle.Render("Enter") + ui.FooterDescStyle.Render(" inspect") + "  " +
+			ui.FooterKeyStyle.Render("?") + ui.FooterDescStyle.Render(" help")
 	}
 
 	if !m.showStopped {

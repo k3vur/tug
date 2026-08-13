@@ -107,7 +107,7 @@ func (c *Client) InspectContainer(ctx context.Context, id string) (*container.In
 
 func formatPorts(ports []container.PortSummary) string {
 	if len(ports) == 0 {
-		return "--"
+		return ""
 	}
 
 	seen := make(map[string]bool)
@@ -133,10 +133,26 @@ func formatPorts(ports []container.PortSummary) string {
 }
 
 func shortenImage(image string) string {
-	image = strings.TrimPrefix(image, "docker.io/library/")
-	image = strings.TrimPrefix(image, "docker.io/")
+	// Strip common registry prefixes
+	for _, prefix := range []string{
+		"docker.io/library/",
+		"docker.io/",
+		"ghcr.io/",
+		"gcr.io/",
+		"registry.k8s.io/",
+	} {
+		image = strings.TrimPrefix(image, prefix)
+	}
+	// Strip sha256 digest suffix (e.g. myapp@sha256:abc...)
 	if idx := strings.Index(image, "@sha256:"); idx != -1 {
 		image = image[:idx]
+	}
+	// Handle bare sha256 references (e.g. sha256:abc123...)
+	if strings.HasPrefix(image, "sha256:") {
+		if len(image) > 19 {
+			return image[:19]
+		}
+		return image
 	}
 	return image
 }
