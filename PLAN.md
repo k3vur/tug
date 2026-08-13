@@ -4,8 +4,8 @@
 
 1. **Implementation agents** - build features (may be 1-2 agents with non-overlapping file scopes)
 2. **Git commit** - commit each logical change separately
-3. **QC agent** - verify new code has tests for critical paths
-4. **Architect agent** - ensure architecture docs stay aligned with code
+3. **QC agent** - review code quality (correctness, edge cases, error handling, robustness), add tests for critical paths, flag and fix any code quality issues found
+4. **Architect agent** - review code for clean architecture (separation of concerns, module boundaries, no god functions, consistent patterns), refactor if needed, AND keep architecture docs aligned with code
 5. **Best practices agent** - lint, doc comments, code hygiene check
 6. **Git commit** - commit any fixes from review agents
 7. Assess remaining gaps, update this plan, start next round
