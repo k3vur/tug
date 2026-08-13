@@ -123,6 +123,7 @@ func formatPorts(ports []container.PortSummary) string {
 		}
 	}
 
+	sort.Strings(parts)
 	result := strings.Join(parts, ",")
 	if len(result) > 20 {
 		result = result[:17] + "..."

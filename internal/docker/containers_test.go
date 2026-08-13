@@ -48,7 +48,7 @@ func TestFormatPorts(t *testing.T) {
 				{PublicPort: 3000, PrivatePort: 3000, Type: "tcp"},
 				{PublicPort: 5432, PrivatePort: 5432, Type: "tcp"},
 			},
-			want: "8080,8443,9090,30...",
+			want: "3000,5432,8080,84...",
 		},
 	}
 
@@ -173,6 +173,27 @@ func TestShortenImage_CombinedDockerIOPrefixAndSha256(t *testing.T) {
 	}
 }
 
+func TestFormatPorts_StableOrder(t *testing.T) {
+	portsA := []container.PortSummary{
+		{PublicPort: 9090, PrivatePort: 9090, Type: "tcp"},
+		{PublicPort: 3000, PrivatePort: 3000, Type: "tcp"},
+		{PublicPort: 8080, PrivatePort: 80, Type: "tcp"},
+	}
+	portsB := []container.PortSummary{
+		{PublicPort: 3000, PrivatePort: 3000, Type: "tcp"},
+		{PublicPort: 8080, PrivatePort: 80, Type: "tcp"},
+		{PublicPort: 9090, PrivatePort: 9090, Type: "tcp"},
+	}
+	a := formatPorts(portsA)
+	b := formatPorts(portsB)
+	if a != b {
+		t.Errorf("formatPorts produced different results for same ports in different order: %q vs %q", a, b)
+	}
+	if a != "3000,8080,9090" {
+		t.Errorf("formatPorts() = %q, want %q", a, "3000,8080,9090")
+	}
+}
+
 func TestFormatPorts_OnlyPrivatePorts(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -207,7 +228,7 @@ func TestFormatPorts_OnlyPrivatePorts(t *testing.T) {
 				{PublicPort: 8080, PrivatePort: 80, Type: "tcp"},
 				{PrivatePort: 443, Type: "tcp"},
 			},
-			want: "8080,443/tcp",
+			want: "443/tcp,8080",
 		},
 		{
 			name: "duplicate private ports deduplicated",
