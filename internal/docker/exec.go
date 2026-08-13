@@ -28,6 +28,13 @@ func (c *Client) ExecShell(ctx context.Context, containerID string) *exec.Cmd {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+
+	// Pass DOCKER_HOST to the subprocess if a custom host was configured,
+	// so the docker CLI talks to the same daemon as this TUI.
+	if c.Host != "" {
+		cmd.Env = append(os.Environ(), "DOCKER_HOST="+c.Host)
+	}
+
 	return cmd
 }
 

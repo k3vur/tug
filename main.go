@@ -8,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/k3vur/tug/internal/app"
 	"github.com/k3vur/tug/internal/docker"
+	"github.com/k3vur/tug/internal/ui"
 	"github.com/k3vur/tug/internal/version"
 )
 
@@ -27,6 +28,9 @@ func run() error {
 		fmt.Printf("docker-tui %s (%s) built %s\n", version.Version, version.Commit, version.Date)
 		return nil
 	}
+
+	// Check for NO_COLOR / TERM=dumb and adjust styles accordingly
+	ui.InitStyles()
 
 	client, err := docker.NewClient(*dockerHost)
 	if err != nil {
