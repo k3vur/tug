@@ -878,3 +878,324 @@ func TestMatchKey(t *testing.T) {
 		t.Errorf("matchKey should not match 'z' to Quit binding")
 	}
 }
+
+// --- Command mode tests ---
+
+func TestCommandAutoComplete_FirstWord(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"complete quit from q", "q", "quit"},
+		{"complete filter from fi", "fi", "filter"},
+		{"complete sort from so", "so", "sort"},
+		{"complete all from al", "al", "all"},
+		{"no change for full command", "quit", "quit"},
+		{"no change for unknown", "xyz", "xyz"},
+		{"empty input", "", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := commandAutoComplete(tt.input)
+			if got != tt.want {
+				t.Errorf("commandAutoComplete(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCommandAutoComplete_SortColumn(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"complete cpu from c", "sort c", "sort cpu"},
+		{"complete name from n", "sort n", "sort name"},
+		{"complete image from im", "sort im", "sort image"},
+		{"complete uptime from up", "sort up", "sort uptime"},
+		{"no change for full column", "sort name", "sort name"},
+		{"no change for unknown column", "sort xyz", "sort xyz"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := commandAutoComplete(tt.input)
+			if got != tt.want {
+				t.Errorf("commandAutoComplete(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseSortColumn(t *testing.T) {
+	tests := []struct {
+		input string
+		want  SortField
+		ok    bool
+	}{
+		{"name", SortName, true},
+		{"image", SortImage, true},
+		{"status", SortStatus, true},
+		{"cpu", SortCPU, true},
+		{"mem", SortMem, true},
+		{"memory", SortMem, true},
+		{"uptime", SortUptime, true},
+		{"unknown", SortName, false},
+		{"", SortName, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			got, ok := parseSortColumn(tt.input)
+			if ok != tt.ok {
+				t.Errorf("parseSortColumn(%q) ok = %v, want %v", tt.input, ok, tt.ok)
+			}
+			if ok && got != tt.want {
+				t.Errorf("parseSortColumn(%q) = %v, want %v", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+// --- stripTimestamp tests ---
+
+func TestStripTimestamp(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			"docker RFC3339Nano timestamp",
+			"2026-02-23T10:22:01.123456789Z INFO Server starting on :8080",
+			"INFO Server starting on :8080",
+		},
+		{
+			"docker RFC3339 timestamp",
+			"2026-02-23T10:22:01Z INFO Server starting",
+			"INFO Server starting",
+		},
+		{
+			"timestamp with timezone offset",
+			"2026-02-23T10:22:01+00:00 INFO Server starting",
+			"INFO Server starting",
+		},
+		{
+			"no timestamp",
+			"just a regular log line",
+			"just a regular log line",
+		},
+		{
+			"short line",
+			"short",
+			"short",
+		},
+		{
+			"empty string",
+			"",
+			"",
+		},
+		{
+			"only timestamp no content",
+			"2026-02-23T10:22:01Z ",
+			"",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := stripTimestamp(tt.input)
+			if got != tt.want {
+				t.Errorf("stripTimestamp(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+// --- executeCommand tests ---
+
+func TestExecuteCommand_Quit(t *testing.T) {
+	m := Model{
+		statsCache: make(map[string]docker.StatSnapshot),
+	}
+	_, cmd := m.executeCommand("q")
+	if cmd == nil {
+		t.Errorf("executeCommand('q') should return a non-nil cmd (tea.Quit)")
+	}
+}
+
+func TestExecuteCommand_QuitLong(t *testing.T) {
+	m := Model{
+		statsCache: make(map[string]docker.StatSnapshot),
+	}
+	_, cmd := m.executeCommand("quit")
+	if cmd == nil {
+		t.Errorf("executeCommand('quit') should return a non-nil cmd (tea.Quit)")
+	}
+}
+
+func TestExecuteCommand_Filter(t *testing.T) {
+	m := Model{
+		containers: []docker.ContainerInfo{
+			{ID: "aaa", Name: "nginx", Image: "nginx:latest", ShortID: "aaa111222333"},
+			{ID: "bbb", Name: "redis", Image: "redis:7", ShortID: "bbb444555666"},
+		},
+		statsCache: make(map[string]docker.StatSnapshot),
+	}
+	m2, _ := m.executeCommand("filter nginx")
+	m3 := m2.(Model)
+	if m3.filterText != "nginx" {
+		t.Errorf("executeCommand('filter nginx'): filterText = %q, want %q", m3.filterText, "nginx")
+	}
+	if len(m3.filtered) != 1 {
+		t.Errorf("executeCommand('filter nginx'): len(filtered) = %d, want 1", len(m3.filtered))
+	}
+}
+
+func TestExecuteCommand_FilterEmpty(t *testing.T) {
+	m := Model{
+		containers: []docker.ContainerInfo{
+			{ID: "aaa", Name: "nginx", Image: "nginx:latest", ShortID: "aaa111222333"},
+		},
+		statsCache: make(map[string]docker.StatSnapshot),
+	}
+	m2, _ := m.executeCommand("filter")
+	m3 := m2.(Model)
+	if m3.filterText != "" {
+		t.Errorf("executeCommand('filter'): filterText = %q, want %q", m3.filterText, "")
+	}
+}
+
+func TestExecuteCommand_Sort(t *testing.T) {
+	m := Model{
+		filtered: []docker.ContainerInfo{
+			{ID: "aaa", Name: "nginx"},
+			{ID: "bbb", Name: "redis"},
+		},
+		sortField:  SortName,
+		sortAsc:    true,
+		statsCache: make(map[string]docker.StatSnapshot),
+	}
+	m2, _ := m.executeCommand("sort cpu")
+	m3 := m2.(Model)
+	if m3.sortField != SortCPU {
+		t.Errorf("executeCommand('sort cpu'): sortField = %v, want SortCPU", m3.sortField)
+	}
+}
+
+func TestExecuteCommand_SortInvalidColumn(t *testing.T) {
+	m := Model{
+		statsCache: make(map[string]docker.StatSnapshot),
+	}
+	m2, cmd := m.executeCommand("sort unknown")
+	m3 := m2.(Model)
+	if m3.notification == "" {
+		t.Errorf("executeCommand('sort unknown'): should set error notification")
+	}
+	if m3.notificationLvl != "error" {
+		t.Errorf("executeCommand('sort unknown'): notificationLvl = %q, want %q", m3.notificationLvl, "error")
+	}
+	if cmd == nil {
+		t.Errorf("executeCommand('sort unknown'): should return clearNotification cmd")
+	}
+}
+
+func TestExecuteCommand_All(t *testing.T) {
+	m := Model{
+		showStopped: false,
+		statsCache:  make(map[string]docker.StatSnapshot),
+	}
+	m2, _ := m.executeCommand("all")
+	m3 := m2.(Model)
+	if !m3.showStopped {
+		t.Errorf("executeCommand('all'): showStopped = false, want true")
+	}
+}
+
+func TestExecuteCommand_Unknown(t *testing.T) {
+	m := Model{
+		statsCache: make(map[string]docker.StatSnapshot),
+	}
+	m2, cmd := m.executeCommand("badcmd")
+	m3 := m2.(Model)
+	if m3.notification == "" {
+		t.Errorf("executeCommand('badcmd'): should set error notification")
+	}
+	if m3.notificationLvl != "error" {
+		t.Errorf("executeCommand('badcmd'): notificationLvl = %q, want %q", m3.notificationLvl, "error")
+	}
+	if cmd == nil {
+		t.Errorf("executeCommand('badcmd'): should return clearNotification cmd")
+	}
+}
+
+func TestExecuteCommand_EmptyString(t *testing.T) {
+	m := Model{
+		statsCache: make(map[string]docker.StatSnapshot),
+	}
+	_, cmd := m.executeCommand("")
+	if cmd != nil {
+		t.Errorf("executeCommand(''): should return nil cmd")
+	}
+}
+
+func TestExecuteCommand_SortMissingArg(t *testing.T) {
+	m := Model{
+		statsCache: make(map[string]docker.StatSnapshot),
+	}
+	m2, cmd := m.executeCommand("sort")
+	m3 := m2.(Model)
+	if m3.notification == "" {
+		t.Errorf("executeCommand('sort'): should set error notification for missing arg")
+	}
+	if m3.notificationLvl != "error" {
+		t.Errorf("executeCommand('sort'): notificationLvl = %q, want %q", m3.notificationLvl, "error")
+	}
+	if cmd == nil {
+		t.Errorf("executeCommand('sort'): should return clearNotification cmd")
+	}
+}
+
+// --- handleShellErrKey tests ---
+
+func TestHandleShellErrKey_Dismiss(t *testing.T) {
+	m := Model{
+		shellErr: &ShellErrInfo{
+			ContainerName: "test-container",
+		},
+	}
+
+	// Enter dismisses
+	msg := tea.KeyMsg{Type: tea.KeyEnter}
+	m2, _ := m.handleShellErrKey(msg)
+	m3 := m2.(Model)
+	if m3.shellErr != nil {
+		t.Errorf("handleShellErrKey(enter): shellErr should be nil after dismiss")
+	}
+
+	// Reset and test Esc
+	m.shellErr = &ShellErrInfo{ContainerName: "test"}
+	msg2 := tea.KeyMsg{Type: tea.KeyEscape}
+	m4, _ := m.handleShellErrKey(msg2)
+	m5 := m4.(Model)
+	if m5.shellErr != nil {
+		t.Errorf("handleShellErrKey(esc): shellErr should be nil after dismiss")
+	}
+}
+
+func TestHandleShellErrKey_OtherKeyIgnored(t *testing.T) {
+	m := Model{
+		shellErr: &ShellErrInfo{
+			ContainerName: "test-container",
+		},
+	}
+	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}}
+	m2, _ := m.handleShellErrKey(msg)
+	m3 := m2.(Model)
+	if m3.shellErr == nil {
+		t.Errorf("handleShellErrKey('z'): shellErr should NOT be nil for non-dismiss keys")
+	}
+}
