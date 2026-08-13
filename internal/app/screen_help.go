@@ -57,6 +57,14 @@ var helpRight = []helpSection{
 		{"/", "Search"},
 		{"n/N", "Next/prev match"},
 		{"j/k", "Scroll"},
+		{"g/G", "Top/bottom"},
+		{"Ctrl-d/u", "Page down/up"},
+	}},
+	{"INSPECT", []helpEntry{
+		{"j/k", "Scroll"},
+		{"g/G", "Top/bottom"},
+		{"Ctrl-s", "Toggle secrets"},
+		{"l/s/x/r", "Logs/shell/stop/restart"},
 	}},
 }
 

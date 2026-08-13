@@ -223,11 +223,11 @@ func (m Model) viewLogs() string {
 
 	// Empty state
 	if len(m.logLines) == 0 {
-		emptyMsg := ui.FooterDescStyle.Render("  Waiting for log output...")
-		b.WriteString("\n\n" + emptyMsg)
-		for i := 3; i < viewH; i++ {
-			b.WriteString("\n")
-		}
+		emptyStyle := lipgloss.NewStyle().
+			Width(m.width).
+			Height(viewH).
+			Align(lipgloss.Center, lipgloss.Center)
+		b.WriteString(emptyStyle.Render(ui.FooterDescStyle.Render("Waiting for log output...")))
 	} else {
 		end := min(offset+viewH, len(m.logLines))
 
