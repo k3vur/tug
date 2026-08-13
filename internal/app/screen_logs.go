@@ -189,7 +189,7 @@ func (m Model) viewLogs() string {
 		}
 	}
 
-	followIndicator := ui.ErrorStyle.Render("[Follow: OFF]")
+	followIndicator := ui.FooterDescStyle.Render("[Follow: OFF]")
 	if m.logFollow {
 		followIndicator = ui.SuccessStyle.Render("[Follow: ON]")
 	}
@@ -208,7 +208,7 @@ func (m Model) viewLogs() string {
 	spacing := max(1, m.width-lipgloss.Width(headerRendered)-rightWidth-1)
 	b.WriteString(headerRendered + strings.Repeat(" ", spacing) + rightHeader)
 	b.WriteString("\n")
-	b.WriteString(strings.Repeat("─", m.width))
+	b.WriteString(ui.TitleBarRuleStyle.Render(strings.Repeat("─", m.width)))
 	b.WriteString("\n")
 
 	// Clamp offset

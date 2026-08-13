@@ -54,7 +54,7 @@ func (m Model) viewMain() string {
 		b.WriteString(emptyStyle.Render(msg))
 	} else {
 		rendered := 0
-		prevAlive := true
+		prevAlive := startIdx == 0 || isContainerAlive(m.filtered[startIdx].State)
 		for i := startIdx; i < len(m.filtered) && rendered < tableH; i++ {
 			alive := isContainerAlive(m.filtered[i].State)
 			// Insert separator between alive and non-alive groups when sorted by status

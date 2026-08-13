@@ -82,7 +82,7 @@ func (m Model) viewHelp() string {
 
 	b.WriteString(ui.OverlayHeaderStyle.Render("HELP"))
 	b.WriteString("\n")
-	b.WriteString(strings.Repeat("─", m.width))
+	b.WriteString(ui.TitleBarRuleStyle.Render(strings.Repeat("─", m.width)))
 	b.WriteString("\n")
 
 	// Build left and right columns

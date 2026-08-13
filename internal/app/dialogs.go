@@ -15,7 +15,8 @@ func (m Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		action := m.confirm
 		m.confirm = nil
 		needSpinner := len(m.pendingActions) == 0
-		m.pendingActions[action.ContainerID] = action.Action + "ping"
+		actionLabels := map[string]string{"stop": "stopping", "delete": "deleting"}
+		m.pendingActions[action.ContainerID] = actionLabels[action.Action]
 		var cmds []tea.Cmd
 		switch action.Action {
 		case "stop":
