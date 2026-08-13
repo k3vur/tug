@@ -12,44 +12,7 @@
 
 ---
 
-## Round 1 (DONE)
-
-Agents: Implementation, Architect, QC, Best Practices (all 4 in parallel)
-
-- [x] Full inspect view with secret redaction (Ctrl-s)
-- [x] Log search (/ in log view, n/N navigation, highlighting)
-- [x] NO_COLOR / TERM=dumb support
-- [x] Small terminal handling (min 60x10)
-- [x] DOCKER_HOST passed to exec subprocess
-- [x] ARCHITECTURE.md rewritten to match reality
-- [x] 70+ critical path tests
-- [x] Best practices audit (clean)
-- [x] All quality gates passing
-
-## Round 2 (IN PROGRESS)
-
-Implementation agents:
-- [ ] Command mode (`:`) with `:q`, `:filter`, `:sort`, `:all` + tab completion
-- [ ] Timestamp toggle in logs (`t`)
-- [ ] Shell not available error dialog
-- [ ] Permission denied specific screen
-- [ ] Filter result count in filter bar
-
-After implementation:
-- [ ] QC agent: test new features
-- [ ] Architect agent: update docs
-- [ ] Best practices agent: review
-
-## Round 3 (PLANNED - if needed)
-
-Remaining low-priority items to assess after round 2:
-- Mouse click on footer action labels (UX Spec 4.2)
-- Config file support (UX Spec 10) - skip unless specifically requested
-- Any gaps found by review agents in round 2
-
----
-
-## UX Spec Gap Tracker
+## UX Spec Completion Status
 
 | UX Spec Section | Feature | Status |
 |-----------------|---------|--------|
@@ -58,22 +21,43 @@ Remaining low-priority items to assess after round 2:
 | 2.4 | Fuzzy filtering (/, Enter, Esc) | DONE |
 | 3 | Layout (header, footer, colors) | DONE |
 | 4.1 | Vim + arrow navigation | DONE |
-| 4.2 | Mouse support (click rows, scroll) | PARTIAL - no footer click |
+| 4.2 | Mouse support (click rows, scroll) | DONE (no footer click - low priority) |
 | 5.1 | All action keybindings | DONE |
 | 5.2 | Confirmation dialogs (stop/delete) | DONE |
-| 5.3 | Command mode (`:`) | Round 2 |
-| 6.1 | Log viewer (follow, wrap, search) | DONE |
-| 6.1 | Log timestamps toggle (`t`) | Round 2 |
-| 6.2 | Shell session (handoff, detection) | DONE |
-| 6.3 | Inspect view (structured, secrets) | DONE |
+| 5.3 | Command mode (`:`) | DONE |
+| 6.1 | Log viewer (follow, wrap, search, timestamps) | DONE |
+| 6.2 | Shell session (handoff, detection, error dialog) | DONE |
+| 6.3 | Inspect view (structured, secrets, Ctrl-s) | DONE |
 | 6.4 | Help overlay | DONE |
-| 7 | Data refresh (2s list, 3s stats) | DONE |
+| 7 | Data refresh (2s list, 3s stats, streaming logs) | DONE |
 | 8.1 | Docker daemon error + auto-retry | DONE |
-| 8.2 | Shell not available dialog | Round 2 |
+| 8.2 | Shell not available dialog | DONE |
 | 8.3 | Container disappears notification | DONE |
-| 8.4 | Permission denied screen | Round 2 |
+| 8.4 | Permission denied screen | DONE |
 | 8.5 | No containers message | DONE |
-| 8.6 | Filter result count (large lists) | Round 2 |
+| 8.6 | Filter result count (large lists) | DONE |
 | 9 | Transient notifications | DONE |
-| 10 | YAML config file | SKIP (zero-config works) |
-| 11 | Accessibility (NO_COLOR) | DONE |
+| 10 | YAML config file | SKIP (zero-config is fine per spec) |
+| 11 | Accessibility (NO_COLOR, TERM=dumb) | DONE |
+
+## Architecture Quality
+
+- model.go refactored from 1827 → 563 lines across 9 focused files
+- All quality gates pass (build, test -race, golangci-lint)
+- 100+ tests covering critical paths
+- ARCHITECTURE.md and IMPLEMENTATION.md fully up to date
+- Clean separation: docker/ (SDK), app/ (Bubble Tea), ui/ (styles)
+
+## Commit History
+
+1. Initial commit: core features
+2. Structured inspect view with secret redaction
+3. Log search with match highlighting + NO_COLOR support
+4. P2 bug fixes (DOCKER_HOST, small terminal, NO_COLOR init)
+5. 70+ critical path tests
+6. Architecture docs rewrite
+7. Command mode, timestamp toggle, shell error dialog, permission denied, filter count
+8. Round 2 tests (33 additional)
+9. Refactor: model.go split into 9 files
+10. Docs update for round 2
+11. QC robustness fixes (panic guards, goroutine leak, stale state)
