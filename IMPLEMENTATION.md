@@ -21,9 +21,10 @@ docker-tui/
 ├── internal/
 │   ├── app/                         # Bubble Tea application layer
 │   │   ├── model.go                 # Root Model struct, Init(), Update(), View(), all renderers
-│   │   ├── messages.go              # All Msg type definitions
+│   │   ├── messages.go              # All Msg type definitions (incl. ShellErrInfo, InspectDataMsg)
 │   │   ├── commands.go              # All Cmd factories (async operations)
 │   │   ├── keymap.go                # Key binding definitions (KeyMap struct + DefaultKeyMap)
+│   │   ├── inspect.go               # InspectData types and fetchInspectData command
 │   │   └── model_test.go            # Tests: formatBytes, formatDuration, fuzzyMatch, titleCase
 │   │
 │   ├── docker/                      # Docker SDK wrapper
@@ -107,14 +108,15 @@ User input / Timer / Docker event
 | Message | Trigger | Effect |
 |---------|---------|--------|
 | `ConnOKMsg` | Ping success | Start event stream, fetch containers, start tick |
-| `ConnErrMsg` | Ping failure | Show disconnected screen, retry in 5s |
+| `ConnErrMsg` | Ping failure | Show disconnected screen (retry in 5s) or permission denied screen (no retry) |
 | `TickMsg` | Every 2s (connected) or 5s (disconnected) | Refresh container list + stats, or retry ping |
 | `ContainerListMsg` | API response | Replace container list, refilter, resort, clamp cursor |
 | `StatsAllMsg` | API response | Merge stats for all visible containers into cache |
 | `DockerEventMsg` | Event stream | Immediate container list refresh |
 | `LogBatchMsg` | Log channel | Append lines, trim ring buffer (10k lines) |
 | `LogErrMsg` | Log stream error/cancel | No-op (stream already stopped) |
-| `ContainerActionMsg` | Stop/restart/delete/pause/shell | Show notification, refresh list |
+| `ContainerActionMsg` | Stop/restart/delete/pause/shell | Show notification, refresh list; shell errors show `ShellErrInfo` dialog |
+| `InspectDataMsg` | Entering inspect view | Store parsed inspect data (networks, ports, mounts, env vars) |
 | `ClearNotificationMsg` | 4s after action | Clear header notification |
 
 ### Screens
@@ -124,6 +126,13 @@ User input / Timer / Docker event
 | Logs | `l` on container | `Esc` / `q` |
 | Inspect | `Enter` on container | `Esc` / `q` |
 | Help | `?` | `Esc` / `?` / `q` |
+| Permission denied | Socket permission error on connect | `q` only (no auto-retry) |
+
+**Modal overlays** (on top of main view):
+| Overlay | Trigger | Dismiss |
+|---------|---------|---------|
+| Confirm dialog | `x` (stop), `d` (delete) | `y`/`Enter` confirms, `n`/`Esc` cancels |
+| Shell error dialog | Shell exec fails (no shell in container) | `Enter`/`Esc` dismisses |
 
 ### Keybindings (k9s-style)
 | Key | Action | Context |
@@ -141,10 +150,25 @@ User input / Timer / Docker event
 | `i` | Toggle ID column | Main |
 | `1`-`6` | Sort by column (toggle direction) | Main |
 | `/` | Filter | Main |
+| `:` | Command mode | Main |
 | `?` | Help | Main |
 | `f` | Toggle follow | Logs |
 | `w` | Toggle wrap | Logs |
+| `t` | Toggle timestamps | Logs |
+| `/` | Search in logs | Logs |
+| `n`/`N` | Next/previous search match | Logs |
+| `Ctrl-s` | Toggle secret visibility | Inspect |
 | `Ctrl+C` | Quit | Everywhere |
+
+### Command mode (`:`)
+Entered with `:` from the main view. Supports tab auto-complete for command names and sort column arguments.
+
+| Command | Effect |
+|---------|--------|
+| `:q` / `:quit` | Quit application |
+| `:filter <text>` | Set filter (empty clears) |
+| `:sort <column>` | Sort by column (name, image, status, cpu, mem, uptime) |
+| `:all` | Toggle show all/running containers |
 
 ### Confirm dialog
 Destructive actions (stop, delete) show a centered overlay dialog. `y`/`Enter` confirms, `n`/`Esc` cancels.
@@ -192,7 +216,55 @@ ID column toggled separately with `i`.
 - **Stale stats cache:** `pruneStatsCache()` runs on each container list refresh.
 - **Ctrl+C handled globally:** Works from any screen.
 - **Inspect actions:** `x`/`r`/`l`/`s` keys work in inspect view.
-- **Help text:** Removed command mode reference (not yet implemented).
+- **Small terminal handling:** `viewTooSmall()` shown when terminal is below 60x10.
+- **Inspect scroll bounds:** `inspectOffset` clamped by view to `maxOff`.
+
+---
+
+## Round 2 Features
+
+### Command Mode (`:`)
+- Entered with `:` from the main view; command input appears in footer with `:` prompt
+- Supported commands: `:q`/`:quit`, `:filter <text>`, `:sort <column>`, `:all`
+- Tab auto-complete for command names and `:sort` column arguments (name, image, status, cpu, mem, uptime)
+- Unknown commands show a transient error notification
+- `Esc` cancels; `Enter` executes
+
+### Timestamp Toggle (`t`) in Log Viewer
+- Pressing `t` in the log view toggles `logShowTimestamps` (default: on)
+- When disabled, `stripTimestamp()` removes leading ISO 8601/RFC 3339 timestamps from each log line before rendering
+- Shown in log viewer footer hint bar
+
+### Log Search (`/` in Log Viewer)
+- Pressing `/` in log view opens a search input with live incremental matching
+- Matches highlighted in yellow; current match highlighted distinctly
+- `n`/`N` navigate forward/backward through matches
+- `Esc` clears search (first press clears search, second press returns to main)
+- Match count shown in footer: `(X/Y)`
+
+### Shell Error Dialog (Modal)
+- When `docker exec` fails (no shell available), a modal dialog is displayed instead of a notification
+- Lists the shells that were tried: `/bin/bash`, `/bin/sh`, `/bin/ash`
+- Explains the container may use a distroless or scratch base image
+- Dismissed with `Enter` or `Esc`
+- Implemented via `ShellErrInfo` struct and `overlayShellErr()` renderer
+
+### Permission Denied Screen (No Auto-Retry)
+- When `ConnErrMsg` contains "permission denied", sets `m.permissionDenied = true`
+- Renders a dedicated `viewPermissionDenied()` screen instead of the generic disconnected screen
+- Does **not** schedule auto-retry (unlike generic connection errors which retry every 5s)
+- Advises running with sudo or adding user to the "docker" group
+
+### Filter Result Count
+- When a filter is locked (active but not being edited), the footer shows "Filter (showing X of Y): <filter text>"
+- `X` = number of containers matching the filter (`len(m.filtered)`)
+- `Y` = total container count (`len(m.containers)`)
+
+### Full Inspect View
+- Inspect view now shows: container info, resources (CPU/mem/PIDs), networks, ports, mounts, environment variables
+- Environment variables have secret redaction (values matching sensitive patterns show `*****`)
+- `Ctrl-s` toggles secret visibility in inspect view
+- Data fetched asynchronously via `fetchInspectData` -> `InspectDataMsg`
 
 ---
 
@@ -201,13 +273,8 @@ ID column toggled separately with `i`.
 ### Missing from UX Spec
 | Feature | Priority | Notes |
 |---------|----------|-------|
-| Command mode (`:`) | Medium | `:q`, `:sort`, `:filter`, `:all` -- keybinding defined but not wired |
-| Log search (`/` in log view) | Medium | Highlight matches, `n`/`N` navigation |
-| Timestamps toggle in logs (`t`) | Low | Toggle timestamp display on/off |
 | Config file | Low | `~/.config/docker-tui/config.yaml` for keybindings, refresh intervals, etc. |
 | Mouse click on rows | Low | Mouse wheel scrolling works via Bubble Tea |
-| Full inspect view | Medium | Networks, mounts, env vars with secret redaction (`Ctrl-s` to reveal) |
-| Fuzzy filter result count in filter bar | Low | "showing X of Y" while typing (currently only shown when filter is locked) |
 | Sort direction indicator in UX spec style | Low | Currently uses `^`/`v` which matches spec |
 | Transient notification for "container disappeared" | Low | Spec section 8.3 |
 
@@ -224,9 +291,7 @@ ID column toggled separately with `i`.
 | Bug | Notes |
 |-----|-------|
 | `--docker-host` not passed to exec CLI | Shell exec uses `docker exec` which reads its own config |
-| Small terminal handling | No minimum size check or graceful degradation below ~40 cols |
 | No `NO_COLOR` / `TERM=dumb` support | Should disable colors for accessibility |
-| Inspect view has no upper scroll bound | `inspectOffset` can increment beyond content length |
 
 ---
 

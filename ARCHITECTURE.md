@@ -38,6 +38,7 @@
 |  | KeyMsg    |    | TickMsg    |    | DockerEventMsg     |  |
 |  | MouseMsg  |    | StatsAllMsg|    | LogBatchMsg        |  |
 |  | ResizeMsg |    |            |    | ContainerListMsg   |  |
+|  |           |    |            |    | InspectDataMsg     |  |
 |  +-----------+    +------------+    +--------------------+  |
 |        |                |                    |              |
 |        +-------+--------+--------------------+              |
@@ -86,9 +87,10 @@ docker-tui/
 |-- internal/
 |   |-- app/
 |   |   |-- model.go            # Root Model struct, Init(), Update(), View(), all screen renderers
-|   |   |-- messages.go         # All Msg type definitions
+|   |   |-- messages.go         # All Msg type definitions (incl. ShellErrInfo, InspectDataMsg)
 |   |   |-- commands.go         # All Cmd factories (async operations)
 |   |   |-- keymap.go           # Key binding definitions (KeyMap struct + DefaultKeyMap)
+|   |   |-- inspect.go          # InspectData types and fetchInspectData command
 |   |   |-- model_test.go       # Tests for formatBytes, formatDuration, fuzzyMatch, titleCase
 |   |
 |   |-- docker/
@@ -120,10 +122,11 @@ docker-tui/
 ```go
 type Model struct {
     // Docker connection
-    client      *docker.Client
-    connected   bool
-    connErr     error
-    contextName string
+    client           *docker.Client
+    connected        bool
+    connErr          error
+    permissionDenied bool             // specific error: socket permission denied
+    contextName      string
 
     // Container data
     containers  []docker.ContainerInfo   // raw container list from API
@@ -146,19 +149,36 @@ type Model struct {
     screen     Screen                    // ScreenMain, ScreenLogs, ScreenInspect, ScreenHelp
     prevScreen Screen                    // for returning from help overlay
 
+    // Command mode
+    commandMode  bool                    // is command input focused
+    commandInput textinput.Model         // Bubbles text input for ":" commands
+
     // Log viewer state
-    logLines       []string             // log lines (ring buffer via append+trim)
-    logContainerID string               // which container's logs are shown
-    logFollow      bool                 // auto-scroll to bottom
-    logWrap        bool                 // wrap long lines
-    logOffset      int                  // scroll position
-    logCancel      context.CancelFunc   // cancel current log stream
-    logCtxVal      context.Context      // context for current log stream
-    logCh          chan docker.LogLine   // persistent log channel
+    logLines          []string           // log lines (ring buffer via append+trim)
+    logContainerID    string             // which container's logs are shown
+    logFollow         bool               // auto-scroll to bottom
+    logWrap           bool               // wrap long lines
+    logShowTimestamps bool               // toggle: show/hide timestamps in log lines
+    logOffset         int                // scroll position
+    logCancel         context.CancelFunc // cancel current log stream
+    logCtxVal         context.Context    // context for current log stream
+    logCh             chan docker.LogLine // persistent log channel
+
+    // Log search state
+    logSearching     bool               // is search input focused
+    logSearchInput   textinput.Model    // Bubbles text input for "/" search
+    logSearchText    string             // current search query
+    logSearchMatches []int              // line indices that match
+    logSearchIdx     int                // current match index (-1 = none)
 
     // Inspect state
-    inspectContainer *docker.ContainerInfo
-    inspectOffset    int
+    inspectContainer  *docker.ContainerInfo
+    inspectOffset     int
+    inspectData       *InspectData      // parsed inspect API data
+    inspectShowSecret bool              // toggle: reveal sensitive env vars
+
+    // Shell error dialog
+    shellErr *ShellErrInfo              // non-nil when shell error dialog is showing
 
     // Confirm dialog
     confirm *ConfirmAction              // non-nil when dialog is showing
@@ -276,6 +296,12 @@ type ContainerActionMsg struct {
     Action      string                      // "stop", "restart", "delete", "pause", "unpause", "shell"
     ContainerID string
     Name        string
+    Err         error                       // shell errors trigger ShellErrInfo dialog
+}
+
+type InspectDataMsg struct {                // Parsed inspect data for detail view
+    ContainerID string
+    Data        *InspectData
     Err         error
 }
 
@@ -286,6 +312,12 @@ type NotificationMsg struct {               // (defined but dispatched inline)
 }
 
 type ClearNotificationMsg struct{}          // Auto-dismiss notification after 4s
+
+// Shell error dialog
+type ShellErrInfo struct {                  // Displayed when shell exec fails
+    ContainerName string
+    Err           error
+}
 ```
 
 ### 5.2 Command Factories
@@ -303,6 +335,7 @@ Each async operation is encapsulated as a `tea.Cmd`:
 | `pauseContainer` | `p` key | `ContainerActionMsg` | 10s |
 | `tickEvery` | After each tick | `TickMsg` | N/A |
 | `clearNotificationAfter` | After action | `ClearNotificationMsg` | 4s |
+| `fetchInspectData` | Entering inspect view | `InspectDataMsg` | 10s |
 | `listenForEvent` | After ConnOK, after each event | `DockerEventMsg` | blocking |
 | `streamLogsCmd` | After opening logs, after each batch | `LogBatchMsg` / `LogErrMsg` | blocking |
 
@@ -318,10 +351,11 @@ The root `Update` method dispatches by message type:
 6. `StatsAllMsg` -- merges stats into cache
 7. `LogBatchMsg` -- appends lines, trims ring buffer, clamps offset, re-invokes log stream cmd
 8. `DockerEventMsg` -- immediate container refresh, re-invokes event listener
-9. `ContainerActionMsg` -- sets notification, refreshes containers, schedules notification clear
-10. `tea.KeyMsg` -- dispatched to `handleKey` which routes by confirm state, filter state, and screen
+9. `ContainerActionMsg` -- sets notification, refreshes containers, schedules notification clear; shell errors set `shellErr` dialog instead
+10. `InspectDataMsg` -- stores parsed inspect data for the detail view
+11. `tea.KeyMsg` -- dispatched to `handleKey` which routes by dialog state, input mode, and screen
 
-Key dispatch priority: `Ctrl+C` (always quit) > confirm dialog > filter input > screen-specific > main screen keys.
+Key dispatch priority: `Ctrl+C` (always quit) > shell error dialog > confirm dialog > command mode > filter input > screen-specific > main screen keys.
 
 ---
 
@@ -346,6 +380,8 @@ Key API differences from the older `docker/docker` SDK:
 ### 6.2 Client Initialization and Socket Discovery
 
 The client does **not** ping at construction time. Instead, `NewClient` creates the SDK client and returns immediately. The `Ping` happens asynchronously via `Init() -> pingDocker()`, allowing the TUI to show a "connecting..." screen gracefully.
+
+**Permission denied handling:** When a `ConnErrMsg` contains "permission denied" in the error string, the model sets `m.permissionDenied = true` and renders a dedicated `viewPermissionDenied()` screen. Unlike generic connection errors, permission denied does **not** auto-retry -- the user must fix permissions and restart. The screen advises running with sudo or adding the user to the "docker" group.
 
 Socket discovery probes known paths in order:
 
@@ -418,6 +454,8 @@ func (m Model) openShell(c *docker.ContainerInfo) (tea.Model, tea.Cmd) {
 
 The `ExecShell` method constructs a command that tries `/bin/bash`, `/bin/sh`, and `/bin/ash` in order inside the container via a shell one-liner. This avoids the complexity of the SDK's hijacked connection with resize signals and terminal restoration.
 
+When shell exec fails (e.g., distroless or scratch containers with no shell binary), the error is returned as a `ContainerActionMsg` with `Action: "shell"` and a non-nil `Err`. The `Update` handler detects this and sets `m.shellErr` to display a modal error dialog explaining which shells were tried.
+
 **Known limitation:** The `--docker-host` flag is not forwarded to the `docker exec` CLI invocation, so shell sessions may use a different Docker context than the TUI.
 
 ### 6.6 Docker Event Subscription
@@ -457,8 +495,16 @@ The UI follows the UX spec's "one screen, zero tabs" principle. There is a singl
 | Container inspect | `ScreenInspect` | `Enter` on container | `Esc`, `q` |
 | Help overlay | `ScreenHelp` | `?` | `Esc`, `?`, `q` |
 | Disconnected | (not a Screen enum; checked via `m.connected`) | Startup/disconnect | Auto-transitions on reconnect |
+| Permission denied | (sub-case of disconnected; checked via `m.permissionDenied`) | Socket permission error | `q` only (no auto-retry) |
 
-All rendering is done in `model.go` via `View()` dispatching to `viewMain()`, `viewLogs()`, `viewInspect()`, `viewHelp()`, or `viewDisconnected()`.
+**Modal overlays** (rendered on top of the main view):
+
+| Overlay | Trigger | Dismiss |
+|---------|---------|---------|
+| Confirm dialog | `x` (stop), `d` (delete) | `y`/`Enter` confirms, `n`/`Esc` cancels |
+| Shell error dialog | Shell exec fails (no shell in container) | `Enter`/`Esc` dismisses |
+
+All rendering is done in `model.go` via `View()` dispatching to `viewMain()`, `viewLogs()`, `viewInspect()`, `viewHelp()`, `viewDisconnected()`, or `viewPermissionDenied()`. Modal overlays are composited via `overlayConfirm()` and `overlayShellErr()` which replace lines on top of the rendered main view.
 
 ### 7.3 Main Screen Layout
 
@@ -481,7 +527,7 @@ All rendering is done in `model.go` via `View()` dispatching to `viewMain()`, `v
 
 **Table area (height - 3 lines):** Virtual scrolling -- only visible rows rendered. Cursor `>` on selected row with reverse-video highlight.
 
-**Footer (1 line):** Hint bar with action shortcuts. When filtering, replaced by the text input. When filter is locked, shows filter text with match count.
+**Footer (1 line):** Hint bar with action shortcuts. When filtering, replaced by the filter text input. When command mode is active, replaced by the command input (`:` prompt). When filter is locked, shows filter text with result count ("showing X of Y").
 
 ### 7.4 Responsive Columns
 
@@ -498,7 +544,11 @@ NAME and IMAGE are flex columns splitting remaining space equally. ID column is 
 
 Destructive actions (stop, delete) show a centered overlay dialog on top of the main view. The table content is rendered first, then the dialog is overlaid by replacing lines at the vertical center. `y`/`Enter` confirms, `n`/`Esc` cancels.
 
-### 7.6 Notifications
+### 7.6 Shell Error Dialog
+
+When a shell exec fails (typically because the container has no shell -- distroless/scratch images), a modal error dialog is displayed listing the shells that were tried (`/bin/bash`, `/bin/sh`, `/bin/ash`). The dialog is rendered via `overlayShellErr()` using the same overlay technique as the confirm dialog. Dismissed with `Enter` or `Esc`.
+
+### 7.7 Notifications
 
 Transient notifications appear in the header area (replacing the container count) and auto-dismiss after 4 seconds via `ClearNotificationMsg`. Color-coded: green for success, red for error, yellow for info.
 
@@ -527,6 +577,7 @@ Transient notifications appear in the header area (replacing the container count
 | `i` | Toggle ID column |
 | `1`-`6` | Sort by column (press again to reverse) |
 | `/` | Open filter input |
+| `:` | Open command mode |
 | `?` | Help overlay |
 | `q` | Quit |
 | `Ctrl+C` | Quit (from any screen) |
@@ -544,26 +595,63 @@ Transient notifications appear in the header area (replacing the container count
 | `Ctrl-u` | Page up (disables follow) |
 | `f` | Toggle follow mode |
 | `w` | Toggle line wrap |
-| `Esc` / `q` | Return to main view |
+| `t` | Toggle timestamp display |
+| `/` | Open search input |
+| `n` | Jump to next search match |
+| `N` | Jump to previous search match |
+| `Esc` | Clear search (if active), else return to main |
+| `q` | Return to main view |
 
-### 8.3 Inspect View
+### 8.3 Command Mode
+
+Entered with `:` from the main view. A text input appears in the footer with a `:` prompt.
+
+| Key | Action |
+|-----|--------|
+| `Tab` | Auto-complete command (or sort column argument) |
+| `Enter` | Execute command |
+| `Esc` | Cancel command mode |
+
+**Available commands:**
+
+| Command | Effect |
+|---------|--------|
+| `:q` / `:quit` | Quit the application |
+| `:filter <text>` | Set filter to `<text>` (empty text clears filter) |
+| `:sort <column>` | Sort by column (name, image, status, cpu, mem, uptime) |
+| `:all` | Toggle show all/running containers |
+
+Tab auto-complete works for command names and for `:sort` column arguments.
+
+### 8.4 Inspect View
 
 | Key | Action |
 |-----|--------|
 | `j` / `Down` | Scroll down |
 | `k` / `Up` | Scroll up |
+| `g` / `Home` | Scroll to top |
+| `G` / `End` | Scroll to bottom |
+| `Ctrl-d` | Page down |
+| `Ctrl-u` | Page up |
+| `Ctrl-s` | Toggle secret/env var visibility |
 | `l` | View logs (of this container) |
 | `s` | Shell into this container |
 | `x` | Stop this container (confirm) |
 | `r` | Restart this container |
 | `Esc` / `q` | Return to main view |
 
-### 8.4 Confirm Dialog
+### 8.5 Confirm Dialog
 
 | Key | Action |
 |-----|--------|
 | `y` / `Enter` | Confirm action |
 | `n` / `Esc` | Cancel |
+
+### 8.6 Shell Error Dialog
+
+| Key | Action |
+|-----|--------|
+| `Enter` / `Esc` | Dismiss dialog |
 
 ---
 
@@ -649,7 +737,6 @@ Every Docker API call uses `context.WithTimeout`:
 | `--docker-host` not forwarded to shell exec | Shell may use wrong daemon | The `docker exec` CLI reads its own config |
 | No event debouncing | Extra API calls during `docker-compose up` | Each event triggers a full container list refresh |
 | Sequential stats collection | Slow with many containers | Could be parallelized |
-| No minimum terminal size check | Rendering artifacts below ~40 cols | Should degrade gracefully |
 | No `NO_COLOR` / `TERM=dumb` support | Inaccessible in monochrome terminals | Should disable colors |
 
 ### 12.2 Memory Profile
