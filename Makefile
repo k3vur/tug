@@ -11,6 +11,10 @@ LDFLAGS := -s -w \
 build:
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY_NAME) .
 
+.PHONY: install
+install:
+	CGO_ENABLED=0 go install -ldflags "$(LDFLAGS)" .
+
 .PHONY: run
 run: build
 	./bin/$(BINARY_NAME)
