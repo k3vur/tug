@@ -2119,6 +2119,15 @@ func TestDetectLogLevel(t *testing.T) {
 		{"INFO server started", ""},
 		{"just a regular line", ""},
 		{"", ""},
+		// Word boundary: should NOT match substrings within words
+		{"User warned about password", ""},
+		{"Error-free operation completed", ""},
+		{"Debugging panel loaded", ""},
+		{"Panic-proof architecture", ""},
+		// Delimited by common separators should still match
+		{"level=ERROR msg=failed", "error"},
+		{"[WARN] slow query", "warn"},
+		{"level:DEBUG detail", "debug"},
 	}
 
 	for _, tt := range tests {

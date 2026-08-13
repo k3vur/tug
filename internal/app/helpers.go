@@ -156,6 +156,39 @@ func humanizeTimestamp(line string) string {
 
 // detectLogLevel returns a log level string by scanning for common level
 // keywords in a log line. Returns "error", "warn", "debug", or "".
+// isWordChar returns true if c is a letter, digit, or hyphen (for hyphenated words).
+func isWordChar(c byte) bool {
+	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+}
+
+// isLevelWord checks if the keyword at position idx in s is delimited by
+// non-word characters (or is at the start/end of the string).
+func isLevelWord(s string, idx, length int) bool {
+	if idx > 0 && isWordChar(s[idx-1]) {
+		return false
+	}
+	end := idx + length
+	if end < len(s) && isWordChar(s[end]) {
+		return false
+	}
+	return true
+}
+
+// containsWord checks if keyword appears as a standalone word in s.
+func containsWord(s, keyword string) bool {
+	offset := 0
+	for {
+		idx := strings.Index(s[offset:], keyword)
+		if idx == -1 {
+			return false
+		}
+		if isLevelWord(s, offset+idx, len(keyword)) {
+			return true
+		}
+		offset += idx + len(keyword)
+	}
+}
+
 func detectLogLevel(line string) string {
 	// Strip timestamp for level detection
 	stripped := stripTimestamp(line)
@@ -167,14 +200,15 @@ func detectLogLevel(line string) string {
 	}
 
 	switch {
-	case strings.Contains(upper, "ERROR") ||
-		strings.Contains(upper, "FATAL") ||
-		strings.Contains(upper, "PANIC"):
+	case containsWord(upper, "ERROR") ||
+		containsWord(upper, "FATAL") ||
+		containsWord(upper, "PANIC"):
 		return "error"
-	case strings.Contains(upper, "WARN"):
+	case containsWord(upper, "WARN") ||
+		containsWord(upper, "WARNING"):
 		return "warn"
-	case strings.Contains(upper, "DEBUG") ||
-		strings.Contains(upper, "TRACE"):
+	case containsWord(upper, "DEBUG") ||
+		containsWord(upper, "TRACE"):
 		return "debug"
 	default:
 		return ""
