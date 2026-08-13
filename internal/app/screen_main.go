@@ -369,7 +369,12 @@ func (m Model) renderFooter() string {
 
 	// Show contextual key hints when no notification or filter is active
 	if right == "" {
-		right = ui.FooterKeyStyle.Render("l") + ui.FooterDescStyle.Render(" logs") + "  " +
+		actionHint := ui.FooterKeyStyle.Render("x") + ui.FooterDescStyle.Render(" stop")
+		if sel := m.selectedContainer(); sel != nil && !isContainerAlive(sel.State) {
+			actionHint = ui.FooterKeyStyle.Render("r") + ui.FooterDescStyle.Render(" restart")
+		}
+		right = actionHint + "  " +
+			ui.FooterKeyStyle.Render("l") + ui.FooterDescStyle.Render(" logs") + "  " +
 			ui.FooterKeyStyle.Render("s") + ui.FooterDescStyle.Render(" shell") + "  " +
 			ui.FooterKeyStyle.Render("Enter") + ui.FooterDescStyle.Render(" inspect") + "  " +
 			ui.FooterKeyStyle.Render("?") + ui.FooterDescStyle.Render(" help")
