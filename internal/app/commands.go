@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -114,7 +115,7 @@ func listenForEvent(eventCh <-chan docker.DockerEvent) tea.Cmd {
 // Returns the event channel and a cancel function.
 func startEventStream(client *docker.Client) (ch <-chan docker.DockerEvent, cancel context.CancelFunc) {
 	ctx, cancelFn := context.WithCancel(context.Background())
-	eventCh := make(chan docker.DockerEvent, 64)
+	eventCh := make(chan docker.DockerEvent, eventChannelBuffer)
 	go func() {
 		defer close(eventCh)
 		_ = client.SubscribeEvents(ctx, eventCh)
@@ -122,23 +123,32 @@ func startEventStream(client *docker.Client) (ch <-chan docker.DockerEvent, canc
 	return eventCh, cancelFn
 }
 
-// fetchAllStats fetches one-shot stats for a list of container IDs.
+// fetchAllStats fetches one-shot stats for all container IDs concurrently.
 func fetchAllStats(client *docker.Client, ids []string) tea.Cmd {
 	return func() tea.Msg {
-		results := make(map[string]docker.StatSnapshot)
+		var mu sync.Mutex
+		results := make(map[string]docker.StatSnapshot, len(ids))
+		var wg sync.WaitGroup
+		wg.Add(len(ids))
 		for _, id := range ids {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			ch := make(chan docker.StatSnapshot, 1)
 			go func(cid string) {
-				_ = client.StreamStats(ctx, cid, ch)
+				defer wg.Done()
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				ch := make(chan docker.StatSnapshot, 1)
+				go func() {
+					_ = client.StreamStats(ctx, cid, ch)
+				}()
+				select {
+				case stats := <-ch:
+					mu.Lock()
+					results[cid] = stats
+					mu.Unlock()
+				case <-ctx.Done():
+				}
 			}(id)
-			select {
-			case stats := <-ch:
-				results[id] = stats
-			case <-ctx.Done():
-			}
-			cancel()
 		}
+		wg.Wait()
 		return StatsAllMsg{Stats: results}
 	}
 }
@@ -149,7 +159,7 @@ func fetchAllStats(client *docker.Client, ids []string) tea.Cmd {
 func streamLogsCmd(client *docker.Client, containerID string, ctx context.Context, logCh chan docker.LogLine) tea.Cmd {
 	return func() tea.Msg {
 		batch := make([]docker.LogLine, 0, 64)
-		timer := time.NewTimer(50 * time.Millisecond)
+		timer := time.NewTimer(logBatchInterval)
 		defer timer.Stop()
 
 		for {
@@ -169,7 +179,7 @@ func streamLogsCmd(client *docker.Client, containerID string, ctx context.Contex
 				if len(batch) > 0 {
 					return LogBatchMsg{ContainerID: containerID, Lines: batch}
 				}
-				timer.Reset(50 * time.Millisecond)
+				timer.Reset(logBatchInterval)
 			case <-ctx.Done():
 				return LogErrMsg{ContainerID: containerID}
 			}
@@ -180,11 +190,11 @@ func streamLogsCmd(client *docker.Client, containerID string, ctx context.Contex
 // startLogStream starts a persistent log streaming goroutine for a container.
 // Returns the log line channel.
 func startLogStream(client *docker.Client, containerID string, ctx context.Context) chan docker.LogLine {
-	ch := make(chan docker.LogLine, 256)
+	ch := make(chan docker.LogLine, logChannelBuffer)
 	go func() {
 		defer close(ch)
 		_ = client.StreamLogs(ctx, containerID, docker.LogOptions{
-			Tail:       "500",
+			Tail:       logTailLines,
 			Timestamps: true,
 		}, ch)
 	}()

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 // Shells to try in order of preference.
@@ -39,12 +40,5 @@ func (c *Client) ExecShell(ctx context.Context, containerID string) *exec.Cmd {
 }
 
 func shellList() string {
-	result := ""
-	for i, sh := range defaultShells {
-		if i > 0 {
-			result += " "
-		}
-		result += sh
-	}
-	return result
+	return strings.Join(defaultShells, " ")
 }

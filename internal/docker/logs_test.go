@@ -234,3 +234,21 @@ func TestStreamMuxLogs_ContextCancelled(t *testing.T) {
 		t.Fatal("streamMuxLogs cancelled context did not return in time")
 	}
 }
+
+func TestStreamMuxLogs_OversizedFrameRejected(t *testing.T) {
+	var buf bytes.Buffer
+	// Write a header claiming a payload larger than maxLogFrameSize
+	header := make([]byte, 8)
+	header[0] = 1
+	binary.BigEndian.PutUint32(header[4:8], maxLogFrameSize+1)
+	buf.Write(header)
+
+	ch := make(chan LogLine, 10)
+	err := streamMuxLogs(context.Background(), &buf, ch)
+	if err == nil {
+		t.Fatal("streamMuxLogs should return error for oversized frame")
+	}
+	if !strings.Contains(err.Error(), "log frame too large") {
+		t.Errorf("streamMuxLogs error = %q, want 'log frame too large'", err.Error())
+	}
+}

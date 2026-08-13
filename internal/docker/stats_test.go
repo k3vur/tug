@@ -156,7 +156,8 @@ func TestCalculateCPUPercent_ZeroCPUDeltaPositiveSystemDelta(t *testing.T) {
 }
 
 func TestCalculateCPUPercent_NegativeCPUDelta(t *testing.T) {
-	// Container stats can theoretically have counter resets
+	// Container stats can theoretically have counter resets (current < previous).
+	// The function should return 0 instead of wrapping via uint64 underflow.
 	stats := &container.StatsResponse{
 		CPUStats: container.CPUStats{
 			CPUUsage:    container.CPUUsage{TotalUsage: 50},
@@ -164,16 +165,31 @@ func TestCalculateCPUPercent_NegativeCPUDelta(t *testing.T) {
 			OnlineCPUs:  2,
 		},
 		PreCPUStats: container.CPUStats{
-			CPUUsage:    container.CPUUsage{TotalUsage: 100}, // current < pre => negative delta
+			CPUUsage:    container.CPUUsage{TotalUsage: 100}, // current < pre => counter reset
 			SystemUsage: 500,
 		},
 	}
 	got := calculateCPUPercent(stats)
-	// cpuDelta is negative (as float64 of uint64 subtraction it wraps, but let's check behavior)
-	// The function checks cpuDelta > 0, so if it wraps to a huge positive, it would pass.
-	// But with uint64 underflow: 50-100 wraps to a very large number.
-	// Actually in Go, uint64(50) - uint64(100) = huge number, then float64() = huge.
-	// The condition cpuDelta > 0 would be true. This is expected uint64 behavior.
-	// Just ensure it doesn't panic.
-	_ = got
+	if got != 0.0 {
+		t.Errorf("calculateCPUPercent with counter reset = %v, want 0.0", got)
+	}
+}
+
+func TestCalculateCPUPercent_NegativeSystemDelta(t *testing.T) {
+	// System usage counter reset should also return 0.
+	stats := &container.StatsResponse{
+		CPUStats: container.CPUStats{
+			CPUUsage:    container.CPUUsage{TotalUsage: 200},
+			SystemUsage: 100,
+			OnlineCPUs:  2,
+		},
+		PreCPUStats: container.CPUStats{
+			CPUUsage:    container.CPUUsage{TotalUsage: 100},
+			SystemUsage: 500, // current system < pre system => counter reset
+		},
+	}
+	got := calculateCPUPercent(stats)
+	if got != 0.0 {
+		t.Errorf("calculateCPUPercent with system counter reset = %v, want 0.0", got)
+	}
 }

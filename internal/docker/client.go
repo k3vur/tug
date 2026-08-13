@@ -19,13 +19,20 @@ type Client struct {
 	Host       string
 }
 
-// knownSocketPaths lists common Docker socket locations across runtimes.
-var knownSocketPaths = []string{
-	"/var/run/docker.sock",
-	filepath.Join(os.Getenv("HOME"), ".rd", "docker.sock"),
-	filepath.Join(os.Getenv("HOME"), ".colima", "default", "docker.sock"),
-	filepath.Join(os.Getenv("HOME"), ".docker", "run", "docker.sock"),
-	filepath.Join(os.Getenv("HOME"), ".orbstack", "run", "docker.sock"),
+// knownSocketPaths returns common Docker socket locations across runtimes.
+// Evaluated lazily so HOME is resolved at call time, not package init.
+func knownSocketPaths() []string {
+	home := os.Getenv("HOME")
+	if home == "" {
+		return []string{"/var/run/docker.sock"}
+	}
+	return []string{
+		"/var/run/docker.sock",
+		filepath.Join(home, ".rd", "docker.sock"),
+		filepath.Join(home, ".colima", "default", "docker.sock"),
+		filepath.Join(home, ".docker", "run", "docker.sock"),
+		filepath.Join(home, ".orbstack", "run", "docker.sock"),
+	}
 }
 
 // NewClient creates a Docker client, discovering the socket path automatically.
@@ -62,7 +69,7 @@ func NewClient(host string) (*Client, error) {
 }
 
 func discoverSocket() string {
-	for _, path := range knownSocketPaths {
+	for _, path := range knownSocketPaths() {
 		if path == "" {
 			continue
 		}

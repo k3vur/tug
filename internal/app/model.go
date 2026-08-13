@@ -48,6 +48,15 @@ const (
 	minHeight = 10
 )
 
+// Operational constants.
+const (
+	logRingBufferSize  = 10000 // maximum log lines kept in memory
+	logTailLines       = "500" // initial number of log lines to fetch
+	logBatchInterval   = 50 * time.Millisecond
+	logChannelBuffer   = 256
+	eventChannelBuffer = 64
+)
+
 // Model is the root application state.
 type Model struct {
 	client           *docker.Client
@@ -272,9 +281,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			for _, line := range msg.Lines {
 				m.logLines = append(m.logLines, line.Line)
 			}
-			// Ring buffer: keep last 10000 lines
-			if len(m.logLines) > 10000 {
-				m.logLines = m.logLines[len(m.logLines)-10000:]
+			// Ring buffer: keep last N lines
+			if len(m.logLines) > logRingBufferSize {
+				m.logLines = m.logLines[len(m.logLines)-logRingBufferSize:]
 			}
 			// Recompute search matches when new lines arrive (indices may
 			// shift after ring buffer trim, and new lines may contain matches)
@@ -350,19 +359,41 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// cancelledCtx is a pre-cancelled context used as a safe default when no log stream is active.
+var cancelledCtx context.Context
+
+func init() {
+	var cancel context.CancelFunc
+	cancelledCtx, cancel = context.WithCancel(context.Background())
+	cancel()
+}
+
 // logCtx returns the context for the current log stream, or a cancelled one if none.
 func (m Model) logCtx() context.Context {
 	if m.logCtxVal != nil {
 		return m.logCtxVal
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	return ctx
+	return cancelledCtx
+}
+
+// cleanup cancels all background goroutines (event stream, log stream).
+func (m *Model) cleanup() {
+	if m.eventCancel != nil {
+		m.eventCancel()
+		m.eventCancel = nil
+	}
+	if m.logCancel != nil {
+		m.logCancel()
+		m.logCancel = nil
+		m.logCtxVal = nil
+		m.logCh = nil
+	}
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Ctrl+C always quits from any screen
 	if msg.String() == "ctrl+c" {
+		m.cleanup()
 		return m, tea.Quit
 	}
 
@@ -403,6 +434,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Main screen keys
 	switch {
 	case matchKey(msg, m.keys.Quit):
+		m.cleanup()
 		return m, tea.Quit
 
 	case matchKey(msg, m.keys.Help):
@@ -412,13 +444,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case matchKey(msg, m.keys.Filter):
 		m.filtering = true
-		m.filterInput.Focus()
 		return m, m.filterInput.Focus()
 
 	case matchKey(msg, m.keys.Command):
 		m.commandMode = true
 		m.commandInput.SetValue("")
-		m.commandInput.Focus()
 		return m, m.commandInput.Focus()
 
 	case matchKey(msg, m.keys.Down):

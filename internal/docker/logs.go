@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -66,6 +67,10 @@ func streamTTYLogs(ctx context.Context, reader io.Reader, ch chan<- LogLine) err
 	return scanner.Err()
 }
 
+// maxLogFrameSize is the maximum allowed payload size for a single multiplexed
+// log frame. Frames larger than this are rejected to prevent OOM from malformed streams.
+const maxLogFrameSize = 32 * 1024 * 1024 // 32 MB
+
 func streamMuxLogs(ctx context.Context, reader io.Reader, ch chan<- LogLine) error {
 	header := make([]byte, 8)
 	for {
@@ -85,6 +90,9 @@ func streamMuxLogs(ctx context.Context, reader io.Reader, ch chan<- LogLine) err
 		size := binary.BigEndian.Uint32(header[4:8])
 		if size == 0 {
 			continue
+		}
+		if size > maxLogFrameSize {
+			return fmt.Errorf("log frame too large: %d bytes", size)
 		}
 
 		payload := make([]byte, size)

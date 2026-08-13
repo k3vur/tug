@@ -178,10 +178,8 @@ func (m Model) viewInspect() string {
 
 	viewH := m.height - 2
 	maxOff := max(0, len(lines)-viewH)
-	if m.inspectOffset > maxOff {
-		m.inspectOffset = maxOff
-	}
-	start := m.inspectOffset
+	offset := min(m.inspectOffset, maxOff)
+	start := offset
 	end := min(start+viewH, len(lines))
 
 	var b strings.Builder
@@ -194,7 +192,7 @@ func (m Model) viewInspect() string {
 	}
 
 	// Scroll position
-	scrollInfo := formatScrollPosition(m.inspectOffset, len(lines), viewH)
+	scrollInfo := formatScrollPosition(offset, len(lines), viewH)
 	footer := ui.FooterKeyStyle.Render("l") + ui.FooterDescStyle.Render(" logs") + "  " +
 		ui.FooterKeyStyle.Render("s") + ui.FooterDescStyle.Render(" shell") + "  " +
 		ui.FooterKeyStyle.Render("x") + ui.FooterDescStyle.Render(" stop") + "  " +

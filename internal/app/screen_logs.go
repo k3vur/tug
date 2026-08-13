@@ -50,7 +50,6 @@ func (m Model) handleLogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "/":
 		m.logSearching = true
 		m.logSearchInput.SetValue(m.logSearchText)
-		m.logSearchInput.Focus()
 		return m, m.logSearchInput.Focus()
 	case "n":
 		// Next search match

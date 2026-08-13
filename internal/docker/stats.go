@@ -50,6 +50,11 @@ func (c *Client) StreamStats(ctx context.Context, containerID string, ch chan<- 
 }
 
 func calculateCPUPercent(stats *container.StatsResponse) float64 {
+	// Guard against counter resets where current < previous (uint64 underflow)
+	if stats.CPUStats.CPUUsage.TotalUsage < stats.PreCPUStats.CPUUsage.TotalUsage ||
+		stats.CPUStats.SystemUsage < stats.PreCPUStats.SystemUsage {
+		return 0.0
+	}
 	cpuDelta := float64(stats.CPUStats.CPUUsage.TotalUsage - stats.PreCPUStats.CPUUsage.TotalUsage)
 	systemDelta := float64(stats.CPUStats.SystemUsage - stats.PreCPUStats.SystemUsage)
 	if systemDelta > 0 && cpuDelta > 0 {

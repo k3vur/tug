@@ -52,12 +52,6 @@ type ContainerActionMsg struct {
 	Err         error
 }
 
-// NotificationMsg shows a transient notification in the header.
-type NotificationMsg struct {
-	Text  string
-	Level string // "success", "error", "info"
-}
-
 // ClearNotificationMsg dismisses the notification.
 type ClearNotificationMsg struct{}
 
