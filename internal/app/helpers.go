@@ -109,3 +109,77 @@ func titleCase(s string) string {
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
 }
+
+// humanizeTimestamp replaces a leading RFC 3339 timestamp in a log line with
+// a human-readable local time format. Lines without timestamps are returned
+// unchanged.
+func humanizeTimestamp(line string) string {
+	if len(line) < 21 || line[4] != '-' || line[10] != 'T' {
+		return line
+	}
+	idx := strings.IndexByte(line, ' ')
+	if idx < 19 {
+		return line
+	}
+	tsStr := line[:idx]
+	t, err := time.Parse(time.RFC3339Nano, tsStr)
+	if err != nil {
+		// Try without nano
+		t, err = time.Parse(time.RFC3339, tsStr)
+		if err != nil {
+			return line
+		}
+	}
+	t = t.Local()
+	now := time.Now()
+	var formatted string
+	switch {
+	case t.Year() == now.Year() && t.YearDay() == now.YearDay():
+		formatted = t.Format("15:04:05")
+	case t.Year() == now.Year():
+		formatted = t.Format("Jan 02 15:04:05")
+	default:
+		formatted = t.Format("2006-01-02 15:04:05")
+	}
+	return formatted + " " + line[idx+1:]
+}
+
+// detectLogLevel returns a log level string by scanning for common level
+// keywords in a log line. Returns "error", "warn", "debug", or "".
+func detectLogLevel(line string) string {
+	// Strip timestamp for level detection
+	stripped := stripTimestamp(line)
+	upper := strings.ToUpper(stripped)
+
+	// Check first 80 chars for performance (level is typically near the start)
+	if len(upper) > 80 {
+		upper = upper[:80]
+	}
+
+	switch {
+	case strings.Contains(upper, "ERROR") ||
+		strings.Contains(upper, "FATAL") ||
+		strings.Contains(upper, "PANIC"):
+		return "error"
+	case strings.Contains(upper, "WARN"):
+		return "warn"
+	case strings.Contains(upper, "DEBUG") ||
+		strings.Contains(upper, "TRACE"):
+		return "debug"
+	default:
+		return ""
+	}
+}
+
+// formatScrollPosition returns a "[current/total]" string for scroll indicators.
+// Returns "" when all content fits in the viewport.
+func formatScrollPosition(offset, totalLines, viewHeight int) string {
+	if totalLines <= viewHeight {
+		return ""
+	}
+	currentLine := offset + viewHeight
+	if currentLine > totalLines {
+		currentLine = totalLines
+	}
+	return fmt.Sprintf("[%d/%d]", currentLine, totalLines)
+}

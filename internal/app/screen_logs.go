@@ -194,16 +194,22 @@ func (m Model) viewLogs() string {
 		followIndicator = ui.SuccessStyle.Render("[Follow: ON]")
 	}
 
+	// Scroll position indicator
+	viewH := m.logViewHeight()
+	scrollInfo := formatScrollPosition(m.logOffset, len(m.logLines), viewH)
+	if scrollInfo != "" {
+		scrollInfo = " " + ui.FooterDescStyle.Render(scrollInfo)
+	}
+
 	headerText := "LOGS: " + name
-	indicatorText := "[Follow: OFF]"
 	headerRendered := ui.OverlayHeaderStyle.Render(headerText)
-	spacing := max(1, m.width-lipgloss.Width(headerRendered)-len(indicatorText)-1)
-	b.WriteString(headerRendered + strings.Repeat(" ", spacing) + followIndicator)
+	rightHeader := followIndicator + scrollInfo
+	rightWidth := lipgloss.Width(rightHeader)
+	spacing := max(1, m.width-lipgloss.Width(headerRendered)-rightWidth-1)
+	b.WriteString(headerRendered + strings.Repeat(" ", spacing) + rightHeader)
 	b.WriteString("\n")
 	b.WriteString(strings.Repeat("─", m.width))
 	b.WriteString("\n")
-
-	viewH := m.logViewHeight()
 
 	// Clamp offset
 	offset := m.logOffset
@@ -215,39 +221,64 @@ func (m Model) viewLogs() string {
 		offset = 0
 	}
 
-	end := min(offset+viewH, len(m.logLines))
+	// Empty state
+	if len(m.logLines) == 0 {
+		emptyMsg := ui.FooterDescStyle.Render("  Waiting for log output...")
+		b.WriteString("\n\n" + emptyMsg)
+		for i := 3; i < viewH; i++ {
+			b.WriteString("\n")
+		}
+	} else {
+		end := min(offset+viewH, len(m.logLines))
 
-	// Build set of matching lines for fast lookup
-	matchLineSet := make(map[int]bool, len(m.logSearchMatches))
-	for _, idx := range m.logSearchMatches {
-		matchLineSet[idx] = true
-	}
-	// Current match line
-	currentMatchLine := -1
-	if m.logSearchIdx >= 0 && m.logSearchIdx < len(m.logSearchMatches) {
-		currentMatchLine = m.logSearchMatches[m.logSearchIdx]
-	}
+		// Build set of matching lines for fast lookup
+		matchLineSet := make(map[int]bool, len(m.logSearchMatches))
+		for _, idx := range m.logSearchMatches {
+			matchLineSet[idx] = true
+		}
+		// Current match line
+		currentMatchLine := -1
+		if m.logSearchIdx >= 0 && m.logSearchIdx < len(m.logSearchMatches) {
+			currentMatchLine = m.logSearchMatches[m.logSearchIdx]
+		}
 
-	rendered := 0
-	for i := offset; i < end && rendered < viewH; i++ {
-		line := m.logLines[i]
-		if !m.logShowTimestamps {
-			line = stripTimestamp(line)
+		rendered := 0
+		for i := offset; i < end && rendered < viewH; i++ {
+			line := m.logLines[i]
+
+			// Detect log level from original line before transformations
+			level := detectLogLevel(line)
+
+			if !m.logShowTimestamps {
+				line = stripTimestamp(line)
+			} else {
+				line = humanizeTimestamp(line)
+			}
+			if !m.logWrap && len(line) > m.width {
+				line = line[:m.width-1] + "…"
+			}
+			// Highlight search matches (takes precedence over level coloring)
+			if m.logSearchText != "" && matchLineSet[i] {
+				line = highlightSearchMatches(line, m.logSearchText, i == currentMatchLine)
+			} else {
+				// Apply log level coloring when not search-highlighted
+				switch level {
+				case "error":
+					line = ui.LogLevelErrorStyle.Render(line)
+				case "warn":
+					line = ui.LogLevelWarnStyle.Render(line)
+				case "debug":
+					line = ui.LogLevelDebugStyle.Render(line)
+				}
+			}
+			b.WriteString(line)
+			b.WriteString("\n")
+			rendered++
 		}
-		if !m.logWrap && len(line) > m.width {
-			line = line[:m.width-1] + "…"
+		for rendered < viewH {
+			b.WriteString("\n")
+			rendered++
 		}
-		// Highlight search matches
-		if m.logSearchText != "" && matchLineSet[i] {
-			line = highlightSearchMatches(line, m.logSearchText, i == currentMatchLine)
-		}
-		b.WriteString(line)
-		b.WriteString("\n")
-		rendered++
-	}
-	for rendered < viewH {
-		b.WriteString("\n")
-		rendered++
 	}
 
 	switch {
@@ -274,11 +305,11 @@ func (m Model) viewLogs() string {
 			"  " + ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" clear")
 		b.WriteString(ui.FooterStyle.Render(searchStatus))
 	default:
-		footer := ui.FooterKeyStyle.Render("<f>") + ui.FooterDescStyle.Render("Follow") + " " +
-			ui.FooterKeyStyle.Render("<w>") + ui.FooterDescStyle.Render("Wrap") + " " +
-			ui.FooterKeyStyle.Render("</>") + ui.FooterDescStyle.Render("Search") + " " +
-			ui.FooterKeyStyle.Render("<t>") + ui.FooterDescStyle.Render("Timestamps") + " " +
-			ui.FooterKeyStyle.Render("<Esc>") + ui.FooterDescStyle.Render("Back")
+		footer := ui.FooterKeyStyle.Render("f") + ui.FooterDescStyle.Render(" follow") + "  " +
+			ui.FooterKeyStyle.Render("w") + ui.FooterDescStyle.Render(" wrap") + "  " +
+			ui.FooterKeyStyle.Render("/") + ui.FooterDescStyle.Render(" search") + "  " +
+			ui.FooterKeyStyle.Render("t") + ui.FooterDescStyle.Render(" timestamps") + "  " +
+			ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" back")
 		b.WriteString(ui.FooterStyle.Render(footer))
 	}
 

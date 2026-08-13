@@ -2042,3 +2042,145 @@ func TestSearchMatchesStayValid_AfterRingBufferTrim(t *testing.T) {
 		t.Errorf("after trim: matches = %v, want [30 70]", m.logSearchMatches)
 	}
 }
+
+// --- humanizeTimestamp tests ---
+
+func TestHumanizeTimestamp(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		check func(string) bool
+		desc  string
+	}{
+		{
+			name:  "no timestamp returns unchanged",
+			input: "just a regular log line",
+			check: func(s string) bool { return s == "just a regular log line" },
+			desc:  "should return input unchanged",
+		},
+		{
+			name:  "short line returns unchanged",
+			input: "short",
+			check: func(s string) bool { return s == "short" },
+			desc:  "should return short input unchanged",
+		},
+		{
+			name:  "empty string returns unchanged",
+			input: "",
+			check: func(s string) bool { return s == "" },
+			desc:  "should return empty string unchanged",
+		},
+		{
+			name:  "valid RFC3339 timestamp is humanized",
+			input: "2026-02-23T10:22:01.123456789Z INFO Server starting",
+			check: func(s string) bool {
+				return strings.Contains(s, "INFO Server starting") && !strings.Contains(s, "2026-02-23T")
+			},
+			desc: "should contain message and not contain raw timestamp",
+		},
+		{
+			name:  "RFC3339 without nano is humanized",
+			input: "2026-02-23T10:22:01Z INFO Server starting",
+			check: func(s string) bool {
+				return strings.Contains(s, "INFO Server starting") && !strings.Contains(s, "2026-02-23T")
+			},
+			desc: "should handle RFC3339 without nanoseconds",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := humanizeTimestamp(tt.input)
+			if !tt.check(got) {
+				t.Errorf("humanizeTimestamp(%q) = %q; %s", tt.input, got, tt.desc)
+			}
+		})
+	}
+}
+
+// --- detectLogLevel tests ---
+
+func TestDetectLogLevel(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{"2026-02-23T10:22:01Z ERROR connection refused", "error"},
+		{"ERROR something failed", "error"},
+		{"[ERROR] bad request", "error"},
+		{"FATAL out of memory", "error"},
+		{"PANIC runtime error", "error"},
+		{"2026-02-23T10:22:01Z WARN disk space low", "warn"},
+		{"[WARNING] slow query", "warn"},
+		{"WARN: connection timeout", "warn"},
+		{"2026-02-23T10:22:01Z DEBUG connecting to db", "debug"},
+		{"TRACE request details", "debug"},
+		{"[DEBUG] cache miss", "debug"},
+		{"INFO server started", ""},
+		{"just a regular line", ""},
+		{"", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			got := detectLogLevel(tt.input)
+			if got != tt.want {
+				t.Errorf("detectLogLevel(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+// --- formatScrollPosition tests ---
+
+func TestFormatScrollPosition(t *testing.T) {
+	tests := []struct {
+		name       string
+		offset     int
+		totalLines int
+		viewHeight int
+		want       string
+	}{
+		{"content fits viewport", 0, 10, 20, ""},
+		{"scrolled to top", 0, 100, 20, "[20/100]"},
+		{"scrolled to middle", 40, 100, 20, "[60/100]"},
+		{"scrolled to bottom", 80, 100, 20, "[100/100]"},
+		{"offset beyond total", 90, 100, 20, "[100/100]"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := formatScrollPosition(tt.offset, tt.totalLines, tt.viewHeight)
+			if got != tt.want {
+				t.Errorf("formatScrollPosition(%d, %d, %d) = %q, want %q",
+					tt.offset, tt.totalLines, tt.viewHeight, got, tt.want)
+			}
+		})
+	}
+}
+
+// --- isContainerAlive tests ---
+
+func TestIsContainerAlive(t *testing.T) {
+	tests := []struct {
+		state string
+		want  bool
+	}{
+		{"running", true},
+		{"paused", true},
+		{"restarting", true},
+		{"exited", false},
+		{"dead", false},
+		{"created", false},
+		{"removing", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.state, func(t *testing.T) {
+			got := isContainerAlive(tt.state)
+			if got != tt.want {
+				t.Errorf("isContainerAlive(%q) = %v, want %v", tt.state, got, tt.want)
+			}
+		})
+	}
+}

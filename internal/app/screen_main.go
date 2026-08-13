@@ -56,17 +56,19 @@ func (m Model) viewMain() string {
 	}
 
 	if len(m.filtered) == 0 {
-		emptyMsg := "\n\n"
+		var msg string
 		if m.showStopped {
-			emptyMsg += "       No containers found.\n"
+			msg = ui.FooterDescStyle.Render("No containers found.") + "\n\n" +
+				ui.FooterDescStyle.Render("Is Docker running?")
 		} else {
-			emptyMsg += "       No running containers.\n"
-			emptyMsg += "       Press 'a' to show stopped containers.\n"
+			msg = ui.FooterDescStyle.Render("No running containers.") + "\n\n" +
+				ui.FooterKeyStyle.Render("a") + ui.FooterDescStyle.Render(" to show all containers")
 		}
-		b.WriteString(ui.FooterDescStyle.Render(emptyMsg))
-		for i := 0; i < max(0, tableH-4); i++ {
-			b.WriteString("\n")
-		}
+		emptyStyle := lipgloss.NewStyle().
+			Width(m.width).
+			Height(tableH).
+			Align(lipgloss.Center, lipgloss.Center)
+		b.WriteString(emptyStyle.Render(msg))
 	} else {
 		rendered := 0
 		for i := startIdx; i < len(m.filtered) && rendered < tableH; i++ {
@@ -449,6 +451,9 @@ func (m Model) renderFooter() string {
 	var left string
 	if sel := m.selectedContainer(); sel != nil {
 		left = ui.FooterKeyStyle.Render("<" + sel.Name + ">")
+		if len(m.filtered) > 1 {
+			left += " " + ui.FooterDescStyle.Render(fmt.Sprintf("[%d/%d]", m.cursor+1, len(m.filtered)))
+		}
 	}
 
 	var right string
