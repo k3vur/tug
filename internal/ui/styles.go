@@ -1,7 +1,59 @@
 // Package ui defines lipgloss styles and color constants for the TUI.
 package ui
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"os"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+// NoColor indicates whether color output is disabled.
+var NoColor bool
+
+// InitStyles checks for NO_COLOR env var or TERM=dumb and adjusts styles.
+// Must be called before the TUI starts.
+func InitStyles() {
+	_, noColor := os.LookupEnv("NO_COLOR")
+	term := os.Getenv("TERM")
+	if noColor || term == "dumb" {
+		NoColor = true
+		disableColors()
+	}
+}
+
+// disableColors replaces all color styles with plain text alternatives.
+func disableColors() {
+	// Reset all colors to no-color
+	HeaderStyle = lipgloss.NewStyle().Bold(true).Padding(0, 1)
+	HeaderContextStyle = lipgloss.NewStyle()
+	HeaderCountStyle = lipgloss.NewStyle()
+
+	TableHeaderStyle = lipgloss.NewStyle().Bold(true)
+	SelectedRowStyle = lipgloss.NewStyle().Bold(true).Underline(true)
+	NormalRowStyle = lipgloss.NewStyle()
+	CursorStyle = lipgloss.NewStyle().Bold(true)
+
+	FooterStyle = lipgloss.NewStyle().Padding(0, 1)
+	FooterKeyStyle = lipgloss.NewStyle().Bold(true)
+	FooterDescStyle = lipgloss.NewStyle()
+
+	OverlayHeaderStyle = lipgloss.NewStyle().Bold(true).Padding(0, 1)
+	DialogStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(1, 2)
+	DialogTitleStyle = lipgloss.NewStyle().Bold(true)
+	ErrorStyle = lipgloss.NewStyle().Bold(true)
+	SuccessStyle = lipgloss.NewStyle()
+	WarnStyle = lipgloss.NewStyle()
+
+	FilterPromptStyle = lipgloss.NewStyle().Bold(true)
+	FilterInputStyle = lipgloss.NewStyle()
+
+	NotifSuccessStyle = lipgloss.NewStyle()
+	NotifErrorStyle = lipgloss.NewStyle().Bold(true)
+	NotifInfoStyle = lipgloss.NewStyle()
+
+	SearchMatchStyle = lipgloss.NewStyle().Bold(true)
+	SearchCurrentMatchStyle = lipgloss.NewStyle().Bold(true).Underline(true)
+}
 
 // Colors
 var (
@@ -55,6 +107,14 @@ var (
 
 // StatusStyle returns a style colored by container state.
 func StatusStyle(state string) lipgloss.Style {
+	if NoColor {
+		switch state {
+		case "dead":
+			return lipgloss.NewStyle().Bold(true)
+		default:
+			return lipgloss.NewStyle()
+		}
+	}
 	switch state {
 	case "running":
 		return lipgloss.NewStyle().Foreground(ColorGreen)
@@ -77,6 +137,12 @@ func StatusStyle(state string) lipgloss.Style {
 
 // ResourceStyle returns a style colored by resource usage percentage.
 func ResourceStyle(percent float64) lipgloss.Style {
+	if NoColor {
+		if percent > 80 {
+			return lipgloss.NewStyle().Bold(true)
+		}
+		return lipgloss.NewStyle()
+	}
 	switch {
 	case percent > 80:
 		return lipgloss.NewStyle().Foreground(ColorRed)
@@ -143,4 +209,16 @@ var (
 	NotifSuccessStyle = lipgloss.NewStyle().Foreground(ColorGreen)
 	NotifErrorStyle   = lipgloss.NewStyle().Foreground(ColorRed)
 	NotifInfoStyle    = lipgloss.NewStyle().Foreground(ColorYellow)
+)
+
+// Search match styles
+var (
+	SearchMatchStyle = lipgloss.NewStyle().
+				Background(lipgloss.Color("#808000")).
+				Foreground(ColorWhite)
+
+	SearchCurrentMatchStyle = lipgloss.NewStyle().
+				Background(lipgloss.Color("#ffff00")).
+				Foreground(lipgloss.Color("#000000")).
+				Bold(true)
 )
