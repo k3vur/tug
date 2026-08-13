@@ -55,7 +55,13 @@ func (m Model) handleInspectKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "r":
 		if m.inspectContainer != nil {
-			return m, restartContainer(m.client, m.inspectContainer.ID, m.inspectContainer.Name)
+			needSpinner := len(m.pendingActions) == 0
+			m.pendingActions[m.inspectContainer.ID] = "restarting"
+			cmds := []tea.Cmd{restartContainer(m.client, m.inspectContainer.ID, m.inspectContainer.Name)}
+			if needSpinner {
+				cmds = append(cmds, spinnerTick())
+			}
+			return m, tea.Batch(cmds...)
 		}
 	}
 	return m, nil

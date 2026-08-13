@@ -223,10 +223,17 @@ func (m Model) renderRow(idx int, selected bool) string {
 	stats := m.statsCache[c.ID]
 	alive := isContainerAlive(c.State)
 
+	// Check for pending action on this container
+	pendingAction := m.pendingActions[c.ID]
+
 	values := make(map[string]string)
 	values["NAME"] = c.Name
 	values["IMAGE"] = c.Image
-	values["STATUS"] = c.State
+	if pendingAction != "" {
+		values["STATUS"] = pendingAction
+	} else {
+		values["STATUS"] = c.State
+	}
 	values["PORTS"] = c.Ports
 	values["ID"] = c.ShortID
 
@@ -249,7 +256,12 @@ func (m Model) renderRow(idx int, selected bool) string {
 	for k, v := range values {
 		switch k {
 		case "STATUS":
-			styledValues[k] = ui.StatusStyle(c.State).Render(v)
+			if pendingAction != "" {
+				spinner := spinnerFrames[m.spinnerFrame%len(spinnerFrames)]
+				styledValues[k] = ui.WarnStyle.Render(spinner + " " + v)
+			} else {
+				styledValues[k] = ui.StatusStyle(c.State).Render(v)
+			}
 		case "CPU":
 			if alive {
 				styledValues[k] = ui.ResourceStyle(stats.CPUPercent).Render(v)

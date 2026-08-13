@@ -14,12 +14,19 @@ func (m Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "y", "enter":
 		action := m.confirm
 		m.confirm = nil
+		needSpinner := len(m.pendingActions) == 0
+		m.pendingActions[action.ContainerID] = action.Action + "ping"
+		var cmds []tea.Cmd
 		switch action.Action {
 		case "stop":
-			return m, stopContainer(m.client, action.ContainerID, action.Name)
+			cmds = append(cmds, stopContainer(m.client, action.ContainerID, action.Name))
 		case "delete":
-			return m, removeContainer(m.client, action.ContainerID, action.Name)
+			cmds = append(cmds, removeContainer(m.client, action.ContainerID, action.Name))
 		}
+		if needSpinner {
+			cmds = append(cmds, spinnerTick())
+		}
+		return m, tea.Batch(cmds...)
 	case "n", "esc":
 		m.confirm = nil
 	}

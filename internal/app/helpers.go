@@ -10,6 +10,16 @@ import (
 	"github.com/k3vur/tug/internal/docker"
 )
 
+// spinnerFrames contains the braille dot animation frames.
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+// spinnerTick returns a command that sends a SpinnerTickMsg after 80ms.
+func spinnerTick() tea.Cmd {
+	return tea.Tick(80*time.Millisecond, func(_ time.Time) tea.Msg {
+		return SpinnerTickMsg{}
+	})
+}
+
 func (m Model) openLogs(c *docker.ContainerInfo) (tea.Model, tea.Cmd) {
 	// Cancel any existing log stream
 	if m.logCancel != nil {

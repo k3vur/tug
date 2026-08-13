@@ -111,6 +111,10 @@ type Model struct {
 	// Confirm dialog
 	confirm *ConfirmAction
 
+	// Pending async actions (container ID -> action name e.g. "stopping")
+	pendingActions map[string]string
+	spinnerFrame   int
+
 	// Notification
 	notification    string
 	notificationLvl string
@@ -151,6 +155,7 @@ func NewModel(client *docker.Client) Model {
 		client:            client,
 		connected:         false,
 		statsCache:        make(map[string]docker.StatSnapshot),
+		pendingActions:    make(map[string]string),
 		sortField:         SortName,
 		sortAsc:           true,
 		showStopped:       true,
@@ -299,6 +304,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		)
 
 	case ContainerActionMsg:
+		// Clear pending action for this container
+		delete(m.pendingActions, msg.ContainerID)
+
 		if msg.Action == "shell" && msg.Err != nil {
 			m.shellErr = &ShellErrInfo{
 				ContainerName: msg.Name,
@@ -321,6 +329,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case InspectDataMsg:
 		if msg.Err == nil && m.inspectContainer != nil && msg.ContainerID == m.inspectContainer.ID {
 			m.inspectData = msg.Data
+		}
+		return m, nil
+
+	case SpinnerTickMsg:
+		if len(m.pendingActions) > 0 {
+			m.spinnerFrame = (m.spinnerFrame + 1) % len(spinnerFrames)
+			return m, spinnerTick()
 		}
 		return m, nil
 
@@ -454,7 +469,13 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case matchKey(msg, m.keys.Restart):
 		if sel := m.selectedContainer(); sel != nil {
-			return m, restartContainer(m.client, sel.ID, sel.Name)
+			needSpinner := len(m.pendingActions) == 0
+			m.pendingActions[sel.ID] = "restarting"
+			cmds := []tea.Cmd{restartContainer(m.client, sel.ID, sel.Name)}
+			if needSpinner {
+				cmds = append(cmds, spinnerTick())
+			}
+			return m, tea.Batch(cmds...)
 		}
 		return m, nil
 
@@ -467,7 +488,17 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case matchKey(msg, m.keys.Pause):
 		if sel := m.selectedContainer(); sel != nil {
 			paused := sel.State == "paused"
-			return m, pauseContainer(m.client, sel.ID, sel.Name, paused)
+			needSpinner := len(m.pendingActions) == 0
+			if paused {
+				m.pendingActions[sel.ID] = "unpausing"
+			} else {
+				m.pendingActions[sel.ID] = "pausing"
+			}
+			cmds := []tea.Cmd{pauseContainer(m.client, sel.ID, sel.Name, paused)}
+			if needSpinner {
+				cmds = append(cmds, spinnerTick())
+			}
+			return m, tea.Batch(cmds...)
 		}
 		return m, nil
 
