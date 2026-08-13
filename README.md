@@ -1,6 +1,22 @@
 # tug
 
-A terminal UI for managing Docker containers.
+A completely vibe-coded terminal UI for managing Docker containers.
+
+I like inspecting running pods and containers using [k9s](https://github.com/derailed/k9s), because it's easy to navigate around, looking at logs and shelling into containers. I couldn't find anything similar for plain docker containers; [lazydocker](https://github.com/jesseduffield/lazydocker) exists, but it's defailt view is to cluttered for my taste and it's a little cumbersome to navigate around. It shows too much surrounding info like volumes, images, etc. for what I wanted to achieve.
+
+So without knowing anything about go, I vibe coded this TUI for plain docker containers.
+
+
+## Screenshots
+
+### Main View
+
+![Main View](./screenshots/tug-main-view.png)
+
+### Inspect View
+
+![Inspect View](./screenshots/tug-inspect.png)
+
 
 ## Prerequisites
 
