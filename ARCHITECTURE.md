@@ -1,38 +1,14 @@
 # Docker TUI -- Technical Architecture Document
 
-## 1. Language & Framework Recommendation
+## 1. Language & Framework
 
-### Evaluation Matrix
+### Why Go with Bubble Tea
 
-| Criterion                  | Go + Bubble Tea        | Rust + Ratatui           | Python + Textual       |
-|----------------------------|------------------------|--------------------------|------------------------|
-| Docker ecosystem fit       | Native SDK, same lang  | Bindings exist (bollard) | docker-py SDK          |
-| Binary distribution        | Single static binary   | Single static binary     | Requires Python runtime|
-| Development speed          | Fast                   | Slower (borrow checker)  | Fastest prototyping    |
-| Concurrency model          | Goroutines (excellent) | async/tokio (excellent)  | asyncio (adequate)     |
-| Terminal compatibility     | Excellent (Lip Gloss)  | Excellent (crossterm)    | Good (Rich)            |
-| Existing precedent         | lazydocker, k9s        | gitui                    | None notable           |
-| Component ecosystem        | Bubbles (rich)         | Growing                  | Rich built-in widgets  |
-| Memory footprint           | Low (~10-20 MB)        | Lowest (~5-10 MB)        | Higher (~50+ MB)       |
-| Startup time               | ~10 ms                 | ~5 ms                    | ~500 ms+               |
-
-### Recommendation: Go with Bubble Tea
-
-**Primary justification:**
-
-1. **Docker is written in Go.** The official Docker Engine SDK (`github.com/docker/docker/client`) is a first-class Go library. There are no serialization boundaries, no FFI overhead, and no API version mismatch risks. The SDK provides typed access to every Docker API endpoint including `ContainerList`, `ContainerStats`, `ContainerLogs`, `ContainerExecCreate`, `ContainerExecAttach`, and the real-time `Events` stream.
-
-2. **Proven at scale.** Both [lazydocker](https://github.com/jesseduffield/lazydocker) and [k9s](https://github.com/derailed/k9s) demonstrate that Go TUIs work at production quality for container management. We are not pioneering uncharted territory.
-
-3. **Concurrency is trivial.** Goroutines and channels map directly to the problem: one goroutine polls stats, another streams logs, another listens for Docker events, another handles keyboard input. The Bubble Tea framework's `Cmd` and `Msg` system provides a clean abstraction over this concurrency.
-
-4. **Distribution is frictionless.** `go build` produces a single statically-linked binary with zero runtime dependencies. Cross-compilation to linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 is a single `GOOS`/`GOARCH` flag. GoReleaser automates the entire release pipeline including Homebrew taps.
-
-5. **The Charm ecosystem is mature.** Bubble Tea (MVU architecture), Bubbles (table, list, viewport, spinner, text input), and Lip Gloss (styling) provide a complete, well-tested component library with over 25k GitHub stars combined.
-
-**Why not Rust:** Ratatui is excellent, but the Docker SDK situation is weaker (the `bollard` crate is community-maintained and lags the API), and development velocity would be 30-50% slower for equivalent features. The marginal memory savings (5 MB vs 15 MB) do not justify this for a desktop tool.
-
-**Why not Python:** Textual produces attractive UIs, but requiring a Python runtime makes distribution painful (venvs, pip, version conflicts). Startup time is an order of magnitude slower. The `docker-py` SDK is adequate but not as tightly integrated as Go's.
+1. **Docker is written in Go.** The Moby SDK (`github.com/moby/moby/client`) is a first-class Go library with typed access to every Docker API endpoint.
+2. **Proven at scale.** Both lazydocker and k9s demonstrate that Go TUIs work at production quality for container management.
+3. **Concurrency is trivial.** Goroutines and channels map directly to the problem: one goroutine streams events, another streams logs, another handles keyboard input. Bubble Tea's `Cmd`/`Msg` system provides a clean abstraction over this concurrency.
+4. **Distribution is frictionless.** `go build` produces a single statically-linked binary (~11 MB) with zero runtime dependencies.
+5. **The Charm ecosystem is mature.** Bubble Tea (MVU), Bubbles (text input, key bindings), and Lip Gloss (styling) provide a complete component library.
 
 ---
 
@@ -40,13 +16,13 @@
 
 | Role              | Package                                              | Version   |
 |-------------------|------------------------------------------------------|-----------|
-| TUI framework     | `github.com/charmbracelet/bubbletea`                 | v2.x      |
-| UI components     | `github.com/charmbracelet/bubbles`                   | latest    |
-| Styling           | `github.com/charmbracelet/lipgloss`                  | v2.x      |
-| Docker SDK        | `github.com/docker/docker/client`                    | v27.x+    |
-| Configuration     | `github.com/spf13/viper`                             | v1.x      |
-| Logging (debug)   | `github.com/charmbracelet/log`                       | v0.4+     |
-| Release tooling   | `goreleaser/goreleaser`                              | v2.x      |
+| TUI framework     | `github.com/charmbracelet/bubbletea`                 | v1.3.x    |
+| UI components     | `github.com/charmbracelet/bubbles`                   | v1.0.x    |
+| Styling           | `github.com/charmbracelet/lipgloss`                  | v1.1.x    |
+| Docker SDK client | `github.com/moby/moby/client`                        | v0.2.x    |
+| Docker API types  | `github.com/moby/moby/api`                           | v1.53.x   |
+
+**Not used** (listed in original architecture doc but not adopted): `spf13/viper` (config), `charmbracelet/log` (logging), `goreleaser` (release tooling). Configuration, theming, and release automation are not yet implemented.
 
 ---
 
@@ -60,7 +36,7 @@
 |                                                             |
 |  +-----------+    +------------+    +--------------------+  |
 |  | KeyMsg    |    | TickMsg    |    | DockerEventMsg     |  |
-|  | MouseMsg  |    | StatsMsg   |    | LogLineMsg         |  |
+|  | MouseMsg  |    | StatsAllMsg|    | LogBatchMsg        |  |
 |  | ResizeMsg |    |            |    | ContainerListMsg   |  |
 |  +-----------+    +------------+    +--------------------+  |
 |        |                |                    |              |
@@ -68,7 +44,7 @@
 |                |                                            |
 |                v                                            |
 |        +---------------+                                    |
-|        |   Update()    |  <-- pure state transitions        |
+|        |   Update()    |  <-- state transitions + Cmds      |
 |        +---------------+                                    |
 |                |                                            |
 |                v                                            |
@@ -84,8 +60,8 @@
          |            ^
          v            |
 +------------------------------------------------------------+
-|                  Docker Daemon (via SDK)                    |
-|   unix:///var/run/docker.sock  or  tcp://host:2376         |
+|                  Docker Daemon (via Moby SDK)               |
+|   unix:///var/run/docker.sock  (or discovered socket)       |
 +------------------------------------------------------------+
 ```
 
@@ -93,66 +69,47 @@
 
 Bubble Tea enforces the Elm Architecture:
 
-1. **Model** -- A struct holding all application state (container list, selected index, active panel, log buffer, stats cache, modal state).
-2. **Update** -- Receives a `Msg`, returns a new `Model` and optionally a `Cmd` (an async side-effect that will produce a future `Msg`).
+1. **Model** -- A struct holding all application state (container list, filtered list, cursor, stats cache, log buffer, screen mode, confirm dialog, notification).
+2. **Update** -- Receives a `Msg`, returns a new `Model` and optionally a `Cmd` (an async side-effect that produces a future `Msg`).
 3. **View** -- A pure function from `Model` to `string`. No side effects. Called after every `Update`.
 
-This architecture guarantees that the UI is always a direct reflection of the current state, eliminating an entire class of rendering bugs.
+The Model is a **value type** (Bubble Tea convention). Pointer receivers are used only on `applyFilter`, `sortContainers`, and `pruneStatsCache` where slice mutation is required.
 
-### 3.3 Module / Package Structure
+### 3.3 Package Structure
 
 ```
 docker-tui/
-|-- main.go                     # Entry point: parse flags, create tea.Program
-|-- go.mod
-|-- go.sum
+|-- main.go                     # Entry point: parse flags, create docker.Client, run tea.Program
+|-- go.mod / go.sum             # Module: github.com/k3vur/tug
+|-- Makefile                    # build, run, clean, test, lint, fmt, vet, check targets
 |
 |-- internal/
 |   |-- app/
-|   |   |-- model.go            # Root Model struct, Init(), Update(), View()
+|   |   |-- model.go            # Root Model struct, Init(), Update(), View(), all screen renderers
 |   |   |-- messages.go         # All Msg type definitions
 |   |   |-- commands.go         # All Cmd factories (async operations)
-|   |   |-- keymap.go           # Key binding definitions and help text
+|   |   |-- keymap.go           # Key binding definitions (KeyMap struct + DefaultKeyMap)
+|   |   |-- model_test.go       # Tests for formatBytes, formatDuration, fuzzyMatch, titleCase
 |   |
 |   |-- docker/
-|   |   |-- client.go           # Docker client wrapper (connect, negotiate API)
-|   |   |-- containers.go       # List, inspect, stop, restart, remove
-|   |   |-- stats.go            # Stats streaming and parsing
-|   |   |-- logs.go             # Log streaming with ring buffer
-|   |   |-- exec.go             # Exec session creation and PTY management
-|   |   |-- events.go           # Docker event subscription
-|   |   |-- types.go            # Domain types (ContainerInfo, StatSnapshot)
+|   |   |-- client.go           # Client wrapper, socket discovery, Ping, Close, ContextName
+|   |   |-- containers.go       # ListContainers, Stop, Restart, Remove, Pause, Unpause, Inspect
+|   |   |-- stats.go            # StreamStats, calculateCPUPercent, calculateMemPercent
+|   |   |-- logs.go             # StreamLogs (TTY + multiplexed), LogOptions
+|   |   |-- exec.go             # ExecShell (delegates to docker CLI, not SDK)
+|   |   |-- events.go           # SubscribeEvents (container lifecycle)
+|   |   |-- types.go            # ContainerInfo, StatSnapshot, LogLine, DockerEvent
+|   |   |-- containers_test.go  # Tests for formatPorts, shortenImage
+|   |   |-- stats_test.go       # Tests for calculateCPUPercent, calculateMemPercent
 |   |
 |   |-- ui/
-|   |   |-- layout.go           # Top-level layout (panels, splits, focus)
-|   |   |-- container_list.go   # Container table panel (Bubbles table)
-|   |   |-- container_detail.go # Detail/inspect panel
-|   |   |-- log_viewer.go       # Log viewport with search
-|   |   |-- stats_panel.go      # CPU/memory bar charts
-|   |   |-- help_panel.go       # Key binding help overlay
-|   |   |-- confirm_dialog.go   # Confirmation modal (stop/remove)
-|   |   |-- exec_panel.go       # Embedded terminal for exec
-|   |   |-- statusbar.go        # Bottom status bar
-|   |   |-- styles.go           # Lip Gloss style definitions
-|   |   |-- theme.go            # Theme configuration (colors, borders)
-|   |
-|   |-- config/
-|   |   |-- config.go           # Config loading, defaults, validation
-|   |   |-- types.go            # Config struct definitions
+|   |   |-- styles.go           # Lip Gloss style definitions, StatusStyle, ResourceStyle
 |   |
 |   |-- version/
-|       |-- version.go          # Build-time version info (ldflags)
-|
-|-- config/
-|   |-- default.yaml            # Embedded default configuration
-|
-|-- .goreleaser.yaml            # GoReleaser configuration
-|-- Makefile                    # Build, test, lint targets
-|-- .github/
-    |-- workflows/
-        |-- ci.yml              # CI pipeline
-        |-- release.yml         # Release pipeline
+|       |-- version.go          # Build-time version info (Version, Commit, Date via ldflags)
 ```
+
+**Design decision:** All rendering logic lives in `model.go` rather than being split across separate UI component files. The `ui/` package contains only style definitions. This keeps the MVU flow simple -- `View()` directly calls `viewMain()`, `viewLogs()`, `viewInspect()`, `viewHelp()`, and `viewDisconnected()` as methods on Model, with no sub-model delegation.
 
 ---
 
@@ -163,44 +120,63 @@ docker-tui/
 ```go
 type Model struct {
     // Docker connection
-    dockerClient *docker.Client
-    connected    bool
-    apiVersion   string
+    client      *docker.Client
+    connected   bool
+    connErr     error
+    contextName string
 
     // Container data
-    containers   []docker.ContainerInfo   // current container list
-    statsCache   map[string]docker.StatSnapshot // container ID -> latest stats
-    selectedID   string                   // currently selected container ID
-    filterText   string                   // filter/search string
-    showStopped  bool                     // toggle: show stopped containers
+    containers  []docker.ContainerInfo   // raw container list from API
+    filtered    []docker.ContainerInfo   // after filter + sort (always a copy)
+    statsCache  map[string]docker.StatSnapshot // container ID -> latest stats
+    cursor      int                      // selected row index in filtered
+    showStopped bool                     // toggle: show stopped containers
+    showID      bool                     // toggle: show ID column
 
-    // UI state
-    activePanel  Panel                    // which panel has focus
-    screenMode   ScreenMode              // normal / half / fullscreen
-    width        int                      // terminal width
-    height       int                      // terminal height
+    // Sorting
+    sortField SortField                  // SortName, SortImage, SortStatus, SortCPU, SortMem, SortUptime
+    sortAsc   bool
 
-    // Sub-models (Bubbles components)
-    containerTable  table.Model
-    logViewport     viewport.Model
-    helpOverlay     help.Model
-    filterInput     textinput.Model
-    confirmDialog   *ConfirmDialog
+    // Filter
+    filterInput textinput.Model          // Bubbles text input component
+    filtering   bool                     // is filter input focused
+    filterText  string                   // current filter query
 
-    // Log streaming
-    logBuffer    *RingBuffer              // bounded log buffer per container
-    logStreaming bool                     // is log stream active
-    logContainerID string                 // which container's logs are shown
+    // Screen state
+    screen     Screen                    // ScreenMain, ScreenLogs, ScreenInspect, ScreenHelp
+    prevScreen Screen                    // for returning from help overlay
 
-    // Exec state
-    execActive   bool
-    execSession  *docker.ExecSession
+    // Log viewer state
+    logLines       []string             // log lines (ring buffer via append+trim)
+    logContainerID string               // which container's logs are shown
+    logFollow      bool                 // auto-scroll to bottom
+    logWrap        bool                 // wrap long lines
+    logOffset      int                  // scroll position
+    logCancel      context.CancelFunc   // cancel current log stream
+    logCtxVal      context.Context      // context for current log stream
+    logCh          chan docker.LogLine   // persistent log channel
 
-    // Timers
-    lastRefresh  time.Time
+    // Inspect state
+    inspectContainer *docker.ContainerInfo
+    inspectOffset    int
 
-    // Error state
-    lastError    error
+    // Confirm dialog
+    confirm *ConfirmAction              // non-nil when dialog is showing
+
+    // Notification
+    notification    string              // transient header notification text
+    notificationLvl string              // "success", "error", "info"
+
+    // Dimensions
+    width  int
+    height int
+
+    // Key bindings
+    keys KeyMap
+
+    // Event stream
+    eventCh     <-chan docker.DockerEvent // persistent event channel
+    eventCancel context.CancelFunc
 }
 ```
 
@@ -208,858 +184,494 @@ type Model struct {
 
 Container state is kept in sync through three complementary mechanisms:
 
-1. **Periodic polling (primary):** A `tea.Tick` command fires every 2 seconds, triggering a `ContainerList` API call. The resulting `ContainerListMsg` replaces the entire container slice in the model. This is the baseline synchronization mechanism.
+1. **Periodic polling (primary):** A `tea.Tick` fires every 2 seconds, triggering both a `ContainerList` API call and a `fetchAllStats` call for all visible containers. The resulting `ContainerListMsg` replaces the entire container slice, then `applyFilter()` and `sortContainers()` rebuild the `filtered` slice.
 
-2. **Docker event stream (reactive):** A long-running goroutine subscribes to `client.Events()` and forwards `start`, `stop`, `die`, `destroy`, `create` events as `DockerEventMsg` values into the Bubble Tea runtime. On receiving such a message, the app immediately triggers a refresh rather than waiting for the next tick. This provides sub-second responsiveness.
+2. **Docker event stream (reactive):** A persistent goroutine (`startEventStream`) subscribes to `client.Events()` and writes events to a shared channel. `listenForEvent()` reads one event at a time and returns a `DockerEventMsg`, which triggers an immediate container list refresh. After each event, `listenForEvent()` is re-invoked to keep listening.
 
-3. **Stats streaming (per-container):** When a container is selected, a dedicated goroutine calls `client.ContainerStats(ctx, id, true)` with `stream=true` and decodes JSON stats frames, sending each as a `StatsMsg`. The stats cache is updated on each message. The stream is cancelled (via context) when the user selects a different container.
+3. **Stats fetching (batch, one-shot):** On each tick, `fetchAllStats` collects one-shot stats for all visible container IDs in a single Cmd. For each container, it opens a streaming stats connection, reads one frame, and closes. Results arrive as a `StatsAllMsg` map, merged into `statsCache`.
 
 ```
 Docker Daemon
     |
     |--- Events channel ---------> DockerEventMsg --> Update() --> immediate refresh
     |
-    |--- ContainerList (poll) ---> ContainerListMsg --> Update() --> replace list
+    |--- ContainerList (poll) ---> ContainerListMsg --> Update() --> replace list, refilter, resort
     |
-    |--- ContainerStats (stream) -> StatsMsg --> Update() --> update stats cache
+    |--- ContainerStats (batch) -> StatsAllMsg --> Update() --> merge into statsCache
     |
-    |--- ContainerLogs (stream) --> LogLineMsg --> Update() --> append to ring buffer
+    |--- ContainerLogs (stream) -> LogBatchMsg --> Update() --> append to logLines (ring buffer)
 ```
 
-### 4.3 Ring Buffer for Logs
+### 4.3 Log Buffer
 
-Logs are stored in a fixed-capacity ring buffer (default 10,000 lines) per container. This prevents unbounded memory growth from chatty containers. The ring buffer is implemented as a circular slice with head/tail pointers.
+Logs are stored as a plain `[]string` slice with an append-and-trim pattern acting as a ring buffer (cap: 10,000 lines). When `logLines` exceeds 10,000 entries, older lines are trimmed from the front:
 
 ```go
-type RingBuffer struct {
-    lines    []string
-    capacity int
-    head     int
-    tail     int
-    count    int
-    mu       sync.Mutex
+if len(m.logLines) > 10000 {
+    m.logLines = m.logLines[len(m.logLines)-10000:]
 }
 ```
 
-When the user switches to a different container's logs, the current log stream is cancelled and a new one is started. The ring buffer for the previous container is retained in a small LRU cache (default: 5 containers) so switching back does not require re-fetching.
+There is no formal `RingBuffer` struct or LRU cache across containers. When switching to a different container's logs, the previous buffer is discarded and a new stream is started. The log offset is clamped after every trim and in every view render to prevent out-of-bounds access.
+
+### 4.4 Filter and Sort Pipeline
+
+The data pipeline on every container list refresh:
+
+1. `ContainerListMsg` arrives with fresh `[]ContainerInfo`
+2. `m.containers` is replaced wholesale
+3. `m.applyFilter()` copies to `m.filtered`, applying fuzzy match if `filterText` is set
+4. `m.sortContainers()` sorts `m.filtered` in place by current `sortField`/`sortAsc`
+5. Cursor is clamped to `[0, len(filtered)-1]`
+6. `m.pruneStatsCache()` removes entries for containers no longer in the list
+
+The filter always copies the slice to avoid mutating `m.containers` during sort. Fuzzy matching is a simple subsequence check across name, image, and short ID (all lowercased).
 
 ---
 
-## 5. Event Handling Architecture
+## 5. Message Types and Commands
 
 ### 5.1 Message Types
 
 ```go
-// User input (handled by Bubble Tea automatically)
-// tea.KeyMsg, tea.MouseMsg, tea.WindowSizeMsg
+// Connection lifecycle
+type ConnOKMsg struct{}                     // Ping succeeded
+type ConnErrMsg struct{ Err error }         // Ping failed
 
-// Timer ticks
-type TickMsg time.Time
+// Timer
+type TickMsg time.Time                      // Periodic refresh (2s connected, 5s disconnected)
 
-// Docker data messages
+// Docker data
 type ContainerListMsg struct {
     Containers []docker.ContainerInfo
     Err        error
 }
 
-type StatsMsg struct {
+type StatsMsg struct {                      // Single container stats (unused in current flow)
     ContainerID string
     Stats       docker.StatSnapshot
     Err         error
 }
 
-type LogLineMsg struct {
-    ContainerID string
-    Line        string
-    Stream      string // "stdout" or "stderr"
+type StatsAllMsg struct {                   // Batch stats for all visible containers
+    Stats map[string]docker.StatSnapshot
 }
 
-type DockerEventMsg struct {
-    Action      string // "start", "stop", "die", etc.
+type LogBatchMsg struct {                   // Batch of log lines (flushed every 50ms or 100 lines)
     ContainerID string
-    Attributes  map[string]string
+    Lines       []docker.LogLine
 }
 
-// Operation results
-type ContainerActionMsg struct {
-    Action      string // "stop", "restart", "remove"
+type LogErrMsg struct {                     // Log stream error or cancellation
     ContainerID string
     Err         error
 }
 
-// Exec messages
-type ExecOutputMsg struct {
-    Data []byte
+type DockerEventMsg struct {                // Container lifecycle event
+    Event docker.DockerEvent
 }
 
-type ExecExitMsg struct {
-    ExitCode int
+// Operation results
+type ContainerActionMsg struct {
+    Action      string                      // "stop", "restart", "delete", "pause", "unpause", "shell"
+    ContainerID string
+    Name        string
+    Err         error
 }
+
+// UI control
+type NotificationMsg struct {               // (defined but dispatched inline)
+    Text  string
+    Level string
+}
+
+type ClearNotificationMsg struct{}          // Auto-dismiss notification after 4s
 ```
 
 ### 5.2 Command Factories
 
-Each async operation is encapsulated as a `tea.Cmd` factory:
+Each async operation is encapsulated as a `tea.Cmd`:
 
-```go
-func fetchContainers(client *docker.Client, showStopped bool) tea.Cmd {
-    return func() tea.Msg {
-        containers, err := client.ListContainers(context.Background(), showStopped)
-        return ContainerListMsg{Containers: containers, Err: err}
-    }
-}
-
-func streamStats(client *docker.Client, containerID string) tea.Cmd {
-    return func() tea.Msg {
-        // This returns the first stats frame.
-        // Subsequent frames are sent via a subscription (tea.Sub).
-        stats, err := client.GetStats(context.Background(), containerID)
-        return StatsMsg{ContainerID: containerID, Stats: stats, Err: err}
-    }
-}
-
-func stopContainer(client *docker.Client, containerID string, timeout int) tea.Cmd {
-    return func() tea.Msg {
-        err := client.StopContainer(context.Background(), containerID, timeout)
-        return ContainerActionMsg{Action: "stop", ContainerID: containerID, Err: err}
-    }
-}
-
-func tickEvery(d time.Duration) tea.Cmd {
-    return tea.Tick(d, func(t time.Time) tea.Msg {
-        return TickMsg(t)
-    })
-}
-```
+| Command | Trigger | Returns | Timeout |
+|---------|---------|---------|---------|
+| `pingDocker` | Init, reconnect tick | `ConnOKMsg` / `ConnErrMsg` | 5s |
+| `fetchContainers` | Tick, event, action complete | `ContainerListMsg` | 10s |
+| `fetchAllStats` | Tick (for all visible IDs) | `StatsAllMsg` | 3s per container |
+| `stopContainer` | Confirm dialog "yes" | `ContainerActionMsg` | 30s |
+| `restartContainer` | `r` key | `ContainerActionMsg` | 30s |
+| `removeContainer` | Confirm dialog "yes" | `ContainerActionMsg` | 10s |
+| `pauseContainer` | `p` key | `ContainerActionMsg` | 10s |
+| `tickEvery` | After each tick | `TickMsg` | N/A |
+| `clearNotificationAfter` | After action | `ClearNotificationMsg` | 4s |
+| `listenForEvent` | After ConnOK, after each event | `DockerEventMsg` | blocking |
+| `streamLogsCmd` | After opening logs, after each batch | `LogBatchMsg` / `LogErrMsg` | blocking |
 
 ### 5.3 Update Dispatch
 
-The root `Update` function acts as a dispatcher:
+The root `Update` method dispatches by message type:
 
-```go
-func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-    var cmds []tea.Cmd
+1. `tea.WindowSizeMsg` -- updates dimensions
+2. `ConnOKMsg` -- marks connected, starts event stream, fetches containers, starts tick
+3. `ConnErrMsg` -- marks disconnected, schedules 5s reconnect tick
+4. `TickMsg` -- if disconnected: ping; if connected: fetch containers + stats, schedule next tick
+5. `ContainerListMsg` -- replaces containers, refilters, resorts, clamps cursor, prunes stats cache
+6. `StatsAllMsg` -- merges stats into cache
+7. `LogBatchMsg` -- appends lines, trims ring buffer, clamps offset, re-invokes log stream cmd
+8. `DockerEventMsg` -- immediate container refresh, re-invokes event listener
+9. `ContainerActionMsg` -- sets notification, refreshes containers, schedules notification clear
+10. `tea.KeyMsg` -- dispatched to `handleKey` which routes by confirm state, filter state, and screen
 
-    switch msg := msg.(type) {
-
-    case tea.KeyMsg:
-        // If exec is active, forward all keys to exec
-        if m.execActive {
-            return m.handleExecKey(msg)
-        }
-        // If filter input is focused, forward to text input
-        if m.filterInput.Focused() {
-            return m.handleFilterKey(msg)
-        }
-        // Global key handling
-        return m.handleGlobalKey(msg)
-
-    case tea.WindowSizeMsg:
-        m.width = msg.Width
-        m.height = msg.Height
-        m = m.recalculateLayout()
-        return m, nil
-
-    case TickMsg:
-        cmds = append(cmds, fetchContainers(m.dockerClient, m.showStopped))
-        cmds = append(cmds, tickEvery(2*time.Second))
-        return m, tea.Batch(cmds...)
-
-    case ContainerListMsg:
-        if msg.Err != nil {
-            m.lastError = msg.Err
-            return m, nil
-        }
-        m.containers = msg.Containers
-        m = m.syncTableRows()
-        return m, nil
-
-    case StatsMsg:
-        if msg.Err == nil {
-            m.statsCache[msg.ContainerID] = msg.Stats
-        }
-        return m, nil
-
-    case LogLineMsg:
-        if msg.ContainerID == m.logContainerID {
-            m.logBuffer.Append(msg.Line)
-            m.logViewport.SetContent(m.logBuffer.String())
-            m.logViewport.GotoBottom()
-        }
-        return m, nil
-
-    case DockerEventMsg:
-        // Immediately refresh container list on relevant events
-        cmds = append(cmds, fetchContainers(m.dockerClient, m.showStopped))
-        return m, tea.Batch(cmds...)
-
-    case ContainerActionMsg:
-        if msg.Err != nil {
-            m.lastError = msg.Err
-        }
-        // Refresh after action
-        cmds = append(cmds, fetchContainers(m.dockerClient, m.showStopped))
-        return m, tea.Batch(cmds...)
-    }
-
-    return m, nil
-}
-```
+Key dispatch priority: `Ctrl+C` (always quit) > confirm dialog > filter input > screen-specific > main screen keys.
 
 ---
 
 ## 6. Docker Integration
 
-### 6.1 SDK vs CLI Shelling Out
+### 6.1 Moby SDK (Split Modules)
 
-| Aspect                | Docker Go SDK                  | Shelling out to `docker` CLI      |
-|-----------------------|--------------------------------|-----------------------------------|
-| Performance           | Direct API calls, no fork/exec | Fork+exec per command             |
-| Structured data       | Typed Go structs               | Parse text/JSON output            |
-| Streaming             | Native io.ReadCloser           | Pipe stdout, fragile              |
-| Exec/PTY              | HijackedResponse with raw conn | `docker exec -it` (needs real TTY)|
-| Error handling        | Typed errors, status codes     | Parse stderr strings              |
-| Docker socket access  | Direct                         | Via CLI binary                    |
-| API version compat    | Auto-negotiation               | Depends on installed CLI version  |
-| Dependency            | Compiled in                    | Requires `docker` CLI on PATH     |
+The project uses the **new Moby split module layout**, not the older `github.com/docker/docker` monorepo:
 
-**Decision: Use the Docker Go SDK exclusively.** The advantages are overwhelming for a TUI that needs streaming, structured data, and exec sessions. The CLI approach is only preferable for one-off scripts.
+- `github.com/moby/moby/client` v0.2.x -- client methods (`ContainerList`, `ContainerStop`, etc.)
+- `github.com/moby/moby/api` v1.53.x -- container types (`container.Summary`, `container.StatsResponse`, etc.)
 
-### 6.2 Client Initialization
+Key API differences from the older `docker/docker` SDK:
+- `ContainerList` returns `ContainerListResult{Items: []container.Summary}` (not a raw slice)
+- All mutating methods return `*Result` types (the result is typically ignored with `_`)
+- Option types live in the `client` package: `client.ContainerStopOptions`, `client.ContainerLogsOptions`, etc.
+- Filters use `client.Filters{}.Add("key", "value")` (not a separate `filters` package)
+- `Port` is `container.PortSummary`
+- `State` is `container.ContainerState` (a named string type, needs `string()` cast)
+- `Ping` requires `client.PingOptions{}`
+
+### 6.2 Client Initialization and Socket Discovery
+
+The client does **not** ping at construction time. Instead, `NewClient` creates the SDK client and returns immediately. The `Ping` happens asynchronously via `Init() -> pingDocker()`, allowing the TUI to show a "connecting..." screen gracefully.
+
+Socket discovery probes known paths in order:
 
 ```go
-package docker
-
-import (
-    "context"
-    "github.com/docker/docker/client"
-)
-
-type Client struct {
-    api        *client.Client
-    apiVersion string
-}
-
-func NewClient(host string) (*Client, error) {
-    opts := []client.Opt{
-        client.FromEnv,                  // respect DOCKER_HOST, DOCKER_TLS_VERIFY, etc.
-        client.WithAPIVersionNegotiation(), // auto-negotiate API version
-    }
-    if host != "" {
-        opts = append(opts, client.WithHost(host))
-    }
-
-    api, err := client.NewClientWithOpts(opts...)
-    if err != nil {
-        return nil, fmt.Errorf("docker client init: %w", err)
-    }
-
-    // Ping to verify connectivity
-    ping, err := api.Ping(context.Background())
-    if err != nil {
-        return nil, fmt.Errorf("docker ping failed: %w", err)
-    }
-
-    return &Client{
-        api:        api,
-        apiVersion: ping.APIVersion,
-    }, nil
+var knownSocketPaths = []string{
+    "/var/run/docker.sock",
+    "~/.rd/docker.sock",           // Rancher Desktop
+    "~/.colima/default/docker.sock", // Colima
+    "~/.docker/run/docker.sock",    // Docker Desktop
+    "~/.orbstack/run/docker.sock",  // OrbStack
 }
 ```
 
-Key points:
-- `client.WithAPIVersionNegotiation()` automatically downgrades the API version to match the daemon. This eliminates version mismatch errors.
-- `client.FromEnv` respects `DOCKER_HOST` (for remote daemons), `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH`.
-- The `Ping` call at init time provides a fast-fail if the daemon is unreachable.
+Priority:
+1. `--docker-host` CLI flag (highest)
+2. `DOCKER_HOST` environment variable
+3. Socket discovery from `knownSocketPaths`
+4. `client.FromEnv` fallback
 
-### 6.3 Container Stats Streaming
+The `ContextName()` method infers the Docker context from the host path (e.g., `.rd/` -> "rancher-desktop").
+
+### 6.3 Stats Collection
+
+Stats are collected as **one-shot batch fetches**, not persistent streams. On each 2-second tick, `fetchAllStats` iterates over all visible container IDs, opens a streaming stats connection for each, reads the first frame, and closes. This avoids the complexity of maintaining persistent stats streams for many containers.
 
 ```go
-func (c *Client) StreamStats(ctx context.Context, containerID string, ch chan<- StatSnapshot) error {
-    resp, err := c.api.ContainerStats(ctx, containerID, true) // stream=true
-    if err != nil {
-        return err
-    }
-    defer resp.Body.Close()
-
-    decoder := json.NewDecoder(resp.Body)
-    for {
-        var stats container.StatsResponse
-        if err := decoder.Decode(&stats); err != nil {
-            if ctx.Err() != nil {
-                return nil // context cancelled, normal shutdown
+func fetchAllStats(client *docker.Client, ids []string) tea.Cmd {
+    return func() tea.Msg {
+        results := make(map[string]docker.StatSnapshot)
+        for _, id := range ids {
+            ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+            ch := make(chan docker.StatSnapshot, 1)
+            go func(cid string) { _ = client.StreamStats(ctx, cid, ch) }(id)
+            select {
+            case stats := <-ch: results[id] = stats
+            case <-ctx.Done():
             }
-            return err
+            cancel()
         }
-
-        snapshot := StatSnapshot{
-            CPUPercent: calculateCPUPercent(&stats),
-            MemUsage:   stats.MemoryStats.Usage,
-            MemLimit:   stats.MemoryStats.Limit,
-            MemPercent: float64(stats.MemoryStats.Usage) / float64(stats.MemoryStats.Limit) * 100,
-            NetRx:      sumNetworkRx(&stats),
-            NetTx:      sumNetworkTx(&stats),
-            BlockRead:  sumBlockRead(&stats),
-            BlockWrite: sumBlockWrite(&stats),
-            PIDs:       stats.PidsStats.Current,
-            Timestamp:  stats.Read,
-        }
-
-        select {
-        case ch <- snapshot:
-        case <-ctx.Done():
-            return nil
-        }
+        return StatsAllMsg{Stats: results}
     }
-}
-
-func calculateCPUPercent(stats *container.StatsResponse) float64 {
-    cpuDelta := float64(stats.CPUStats.CPUUsage.TotalUsage - stats.PreCPUStats.CPUUsage.TotalUsage)
-    systemDelta := float64(stats.CPUStats.SystemUsage - stats.PreCPUStats.SystemUsage)
-    if systemDelta > 0 && cpuDelta > 0 {
-        return (cpuDelta / systemDelta) * float64(stats.CPUStats.OnlineCPUs) * 100.0
-    }
-    return 0.0
 }
 ```
+
+CPU percentage calculation handles the `OnlineCPUs == 0` edge case by falling back to `len(PercpuUsage)`, then to 1.
 
 ### 6.4 Log Streaming
 
-```go
-func (c *Client) StreamLogs(ctx context.Context, containerID string, ch chan<- LogLine) error {
-    opts := container.LogsOptions{
-        ShowStdout: true,
-        ShowStderr: true,
-        Follow:     true,
-        Tail:       "200",       // start with last 200 lines
-        Timestamps: true,
-    }
+Log streaming uses a **persistent channel pattern**:
 
-    reader, err := c.api.ContainerLogs(ctx, containerID, opts)
-    if err != nil {
-        return err
-    }
-    defer reader.Close()
+1. `startLogStream()` launches a goroutine that calls `client.StreamLogs()` and writes `LogLine` values to a buffered channel (capacity 256).
+2. `streamLogsCmd()` reads from the channel, batching lines every 50ms or 100 lines (whichever comes first), and returns a `LogBatchMsg`.
+3. After processing each batch, `Update()` re-invokes `streamLogsCmd()` with the **same** channel and context -- no new goroutine is created.
+4. Context cancellation stops both the goroutine and the batching command.
 
-    // Use stdcopy to demultiplex stdout/stderr
-    // For TTY containers, read directly
-    inspect, err := c.api.ContainerInspect(ctx, containerID)
-    if err != nil {
-        return err
-    }
+TTY vs multiplexed detection: `StreamLogs` inspects `Config.Tty` on the container. TTY containers send raw text (read with `bufio.Scanner`). Non-TTY containers use Docker's 8-byte multiplexed header format (stream type byte + 3 padding + 4-byte big-endian size).
 
-    if inspect.Config.Tty {
-        scanner := bufio.NewScanner(reader)
-        for scanner.Scan() {
-            select {
-            case ch <- LogLine{Stream: "stdout", Line: scanner.Text()}:
-            case <-ctx.Done():
-                return nil
-            }
-        }
-    } else {
-        // Demultiplex using Docker's stdcopy
-        stdoutPipe, stderrPipe := demuxDockerStream(reader)
-        // Read from both pipes, tag with stream name, send to channel
-        // (implementation uses two goroutines + sync.WaitGroup)
-    }
-    return nil
-}
-```
+### 6.5 Shell Exec (CLI Handoff)
 
-### 6.5 Exec Session (Shell Into Container)
+Shell sessions delegate to `docker exec -it` via the **docker CLI**, not the SDK's exec/hijack API. The TUI hands off the terminal using `tea.ExecProcess()`:
 
 ```go
-func (c *Client) CreateExecSession(ctx context.Context, containerID string, shell string) (*ExecSession, error) {
-    if shell == "" {
-        shell = detectShell(ctx, c.api, containerID) // try /bin/bash, fallback /bin/sh
-    }
-
-    execConfig := container.ExecOptions{
-        AttachStdin:  true,
-        AttachStdout: true,
-        AttachStderr: true,
-        Tty:          true,
-        Cmd:          []string{shell},
-    }
-
-    execResp, err := c.api.ContainerExecCreate(ctx, containerID, execConfig)
-    if err != nil {
-        return nil, err
-    }
-
-    hijacked, err := c.api.ContainerExecAttach(ctx, execResp.ID, container.ExecAttachOptions{
-        Tty: true,
+func (m Model) openShell(c *docker.ContainerInfo) (tea.Model, tea.Cmd) {
+    cmd := m.client.ExecShell(context.Background(), c.ID)
+    return m, tea.ExecProcess(cmd, func(err error) tea.Msg {
+        return ContainerActionMsg{Action: "shell", ...}
     })
-    if err != nil {
-        return nil, err
-    }
-
-    return &ExecSession{
-        ID:       execResp.ID,
-        Conn:     hijacked,
-        // The TUI will temporarily exit alt-screen and hand over the terminal
-        // to this exec session, similar to how vim handles sub-shells.
-    }, nil
 }
 ```
 
-**Exec UX strategy:** When the user presses `E` to exec into a container, the TUI will:
-1. Suspend the Bubble Tea program (`tea.Suspend`).
-2. Execute the shell session in the foreground terminal.
-3. When the exec session exits, resume the Bubble Tea program.
+The `ExecShell` method constructs a command that tries `/bin/bash`, `/bin/sh`, and `/bin/ash` in order inside the container via a shell one-liner. This avoids the complexity of the SDK's hijacked connection with resize signals and terminal restoration.
 
-This avoids the complexity of embedding a terminal emulator within the TUI. It is the same approach used by lazydocker and k9s.
+**Known limitation:** The `--docker-host` flag is not forwarded to the `docker exec` CLI invocation, so shell sessions may use a different Docker context than the TUI.
 
 ### 6.6 Docker Event Subscription
 
-```go
-func (c *Client) SubscribeEvents(ctx context.Context, ch chan<- DockerEvent) error {
-    eventCh, errCh := c.api.Events(ctx, events.ListOptions{
-        Filters: filters.NewArgs(
-            filters.Arg("type", "container"),
-        ),
-    })
+A single persistent goroutine subscribes to container events:
 
-    for {
-        select {
-        case event := <-eventCh:
-            ch <- DockerEvent{
-                Action:      string(event.Action),
-                ContainerID: event.Actor.ID,
-                Attributes:  event.Actor.Attributes,
-                Timestamp:   time.Unix(event.Time, event.TimeNano),
-            }
-        case err := <-errCh:
-            if ctx.Err() != nil {
-                return nil
-            }
-            return err
-        case <-ctx.Done():
-            return nil
-        }
-    }
+```go
+func startEventStream(client *docker.Client) (ch <-chan docker.DockerEvent, cancel context.CancelFunc) {
+    ctx, cancelFn := context.WithCancel(context.Background())
+    eventCh := make(chan docker.DockerEvent, 64)
+    go func() {
+        defer close(eventCh)
+        _ = client.SubscribeEvents(ctx, eventCh)
+    }()
+    return eventCh, cancelFn
 }
 ```
 
-### 6.7 Docker Socket Permissions
+`listenForEvent()` reads one event at a time from the channel as a `tea.Cmd`, returning a `DockerEventMsg`. After each event, `Update()` re-invokes `listenForEvent()` to keep listening. This avoids goroutine leaks -- there is exactly one persistent goroutine for the event stream.
 
-The application connects to the Docker daemon via:
-1. **Unix socket** (default): `/var/run/docker.sock` -- requires the user to be in the `docker` group or run with `sudo`.
-2. **TCP** (remote): `tcp://host:2376` -- set via `DOCKER_HOST` env var.
-3. **SSH** (tunneled): `ssh://user@host` -- supported by the Docker SDK.
-
-The application should:
-- Detect the connection method from environment and config.
-- On startup, attempt to `Ping` the daemon and display a clear error message if permission is denied, including the remediation command (`sudo usermod -aG docker $USER`).
-- Support TLS configuration for remote daemons via `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH`.
+**Not yet implemented:** Event debouncing. A `docker-compose up` can produce dozens of events in rapid succession, each triggering a `ContainerList` API call. A coalesce window (e.g., 200ms) would reduce this to a single refresh.
 
 ---
 
-## 7. Data Flow
+## 7. UI Architecture
 
-### 7.1 Render Cycle
+### 7.1 Single View with Overlays
+
+The UI follows the UX spec's "one screen, zero tabs" principle. There is a single main container list view with full-screen overlays for logs, inspect, and help. No tab bar, no split panels.
+
+### 7.2 Screens
+
+| Screen | Enum | Entry | Exit |
+|--------|------|-------|------|
+| Main (container list) | `ScreenMain` | Default, `Esc` from overlays | `q`, `Ctrl+C` |
+| Log viewer | `ScreenLogs` | `l` on container | `Esc`, `q` |
+| Container inspect | `ScreenInspect` | `Enter` on container | `Esc`, `q` |
+| Help overlay | `ScreenHelp` | `?` | `Esc`, `?`, `q` |
+| Disconnected | (not a Screen enum; checked via `m.connected`) | Startup/disconnect | Auto-transitions on reconnect |
+
+All rendering is done in `model.go` via `View()` dispatching to `viewMain()`, `viewLogs()`, `viewInspect()`, `viewHelp()`, or `viewDisconnected()`.
+
+### 7.3 Main Screen Layout
 
 ```
-User presses key
-    |
-    v
-tea.KeyMsg dispatched to Update()
-    |
-    v
-Update() modifies Model, returns new Model + optional Cmd
-    |
-    v
-Bubble Tea calls View() on new Model
-    |
-    v
-View() builds string from current Model state
-    |
-    v
-Bubble Tea diffs previous frame, writes only changed bytes to terminal
-    |
-    (frame rate limiter: max 60 FPS)
++----------------------------------------------------------------------+
+| DOCKER TUI       ctx: rancher-desktop     Containers: 7 running      |
+|----------------------------------------------------------------------|
+|  NAME              IMAGE            STATUS     UPTIME  PORTS  CPU MEM|
+|> api-server        myapp:latest     running    3h      8080   2% 128M|
+|  postgres-db       postgres:16      running    3h      5432   1%  64M|
+|  ...                                                                 |
+|----------------------------------------------------------------------|
+| <l>Logs <s>Shell <x>Stop <r>Restart <d>Delete </>Filter <?>Help     |
++----------------------------------------------------------------------+
 ```
 
-### 7.2 Preventing Flicker
+**Header (1 line):** Title left, Docker context center, container count (or notification) right.
 
-Bubble Tea's renderer already handles flicker prevention through:
+**Column header (1 line):** Active sort column marked with `^` (ascending) or `v` (descending).
 
-1. **Differential rendering:** Only changed regions are rewritten. The framework maintains the previous frame and computes a minimal set of ANSI escape sequences to update the terminal.
-2. **Frame rate limiting:** The renderer enforces a maximum frame rate (configurable, default ~60 FPS). Multiple rapid `Update` calls within a single frame are batched -- `View()` is called only once at the end.
-3. **Alternate screen buffer:** The application runs in the terminal's alternate screen (`tea.WithAltScreen()`), which prevents scroll-back interference.
+**Table area (height - 3 lines):** Virtual scrolling -- only visible rows rendered. Cursor `>` on selected row with reverse-video highlight.
 
-### 7.3 Debouncing and Batching
+**Footer (1 line):** Hint bar with action shortcuts. When filtering, replaced by the text input. When filter is locked, shows filter text with match count.
 
-| Source           | Frequency          | Strategy                                    |
-|------------------|--------------------|---------------------------------------------|
-| Container list   | Every 2 seconds    | Full replacement on tick                    |
-| Docker events    | Bursty             | Debounce: coalesce events within 200ms      |
-| Stats stream     | ~1/sec per container| Direct update to stats cache               |
-| Log stream       | Highly variable    | Batch: accumulate lines, flush every 50ms   |
-| Key input        | Human speed        | No debouncing needed                        |
-| Window resize    | Bursty             | Handled per-event (Bubble Tea debounces)    |
+### 7.4 Responsive Columns
 
-For Docker events specifically, the debounce implementation:
+| Terminal Width | Visible Columns |
+|---------------|----------------|
+| >= 120 | NAME, IMAGE, STATUS, UPTIME, PORTS, CPU, MEM |
+| >= 100 | NAME, IMAGE, STATUS, UPTIME, PORTS |
+| >= 80 | NAME, IMAGE, STATUS, UPTIME |
+| < 80 | NAME, IMAGE, STATUS |
 
-```go
-func debounceDockerEvents(incoming <-chan DockerEvent, out chan<- DockerEventMsg, window time.Duration) {
-    var timer *time.Timer
-    for event := range incoming {
-        if timer != nil {
-            timer.Stop()
-        }
-        timer = time.AfterFunc(window, func() {
-            out <- DockerEventMsg{Action: "batch-refresh"}
-        })
-    }
-}
-```
+NAME and IMAGE are flex columns splitting remaining space equally. ID column is toggled separately with `i`.
 
-This prevents a `docker-compose up` (which produces dozens of events in rapid succession) from triggering dozens of `ContainerList` API calls.
+### 7.5 Confirm Dialog
+
+Destructive actions (stop, delete) show a centered overlay dialog on top of the main view. The table content is rendered first, then the dialog is overlaid by replacing lines at the vertical center. `y`/`Enter` confirms, `n`/`Esc` cancels.
+
+### 7.6 Notifications
+
+Transient notifications appear in the header area (replacing the container count) and auto-dismiss after 4 seconds via `ClearNotificationMsg`. Color-coded: green for success, red for error, yellow for info.
 
 ---
 
-## 8. UI Layout
+## 8. Key Bindings
 
-### 8.1 Screen Modes
+### 8.1 Main View
 
-```
-NORMAL MODE (default):
-+-----------------------------------------------+
-| [1]Containers [2]Images [3]Volumes [4]Networks |  <- tab bar
-+-------------------+---------------------------+
-|                   |                           |
-| Container List    |  Detail Panel             |
-| (table)           |  [Logs] [Stats] [Inspect] |
-|                   |                           |
-|                   |                           |
-|                   |                           |
-+-------------------+---------------------------+
-| Status: Connected to docker v27.3 | 12 containers | CPU: 23% |
-+-----------------------------------------------+
+| Key | Action |
+|-----|--------|
+| `j` / `Down` | Move cursor down |
+| `k` / `Up` | Move cursor up |
+| `g` / `Home` | Jump to first row |
+| `G` / `End` | Jump to last row |
+| `Ctrl-d` | Page down (half screen) |
+| `Ctrl-u` | Page up (half screen) |
+| `Enter` | Inspect container |
+| `l` | View logs |
+| `s` | Shell into container |
+| `x` | Stop container (with confirmation) |
+| `r` | Restart container |
+| `d` | Delete container (with confirmation) |
+| `p` | Pause/unpause container |
+| `a` | Toggle show all/running containers |
+| `i` | Toggle ID column |
+| `1`-`6` | Sort by column (press again to reverse) |
+| `/` | Open filter input |
+| `?` | Help overlay |
+| `q` | Quit |
+| `Ctrl+C` | Quit (from any screen) |
+| `Esc` | Clear filter (if active) |
 
-FULLSCREEN MODE (toggle with +):
-+-----------------------------------------------+
-| Container List (full width, full height)       |
-|                                                |
-|                                                |
-+-----------------------------------------------+
+### 8.2 Log Viewer
 
-HALF MODE:
-+-----------------------------------------------+
-| Container List (top half)                      |
-+-----------------------------------------------+
-| Detail Panel (bottom half)                     |
-+-----------------------------------------------+
-```
+| Key | Action |
+|-----|--------|
+| `j` / `Down` | Scroll down (disables follow) |
+| `k` / `Up` | Scroll up (disables follow) |
+| `g` / `Home` | Scroll to top (disables follow) |
+| `G` / `End` | Scroll to bottom (enables follow) |
+| `Ctrl-d` | Page down (disables follow) |
+| `Ctrl-u` | Page up (disables follow) |
+| `f` | Toggle follow mode |
+| `w` | Toggle line wrap |
+| `Esc` / `q` | Return to main view |
 
-### 8.2 Container Table Columns
+### 8.3 Inspect View
 
-```
-NAME            | IMAGE                  | STATUS    | CPU   | MEM       | PORTS          | ID
-my-web-app      | nginx:1.25             | Up 3h     | 2.3%  | 45/512 MB | 80->8080       | a1b2c3d4
-my-postgres     | postgres:16            | Up 3h     | 0.5%  | 120/1 GB  | 5432->5432     | e5f6g7h8
-```
+| Key | Action |
+|-----|--------|
+| `j` / `Down` | Scroll down |
+| `k` / `Up` | Scroll up |
+| `l` | View logs (of this container) |
+| `s` | Shell into this container |
+| `x` | Stop this container (confirm) |
+| `r` | Restart this container |
+| `Esc` / `q` | Return to main view |
 
-Columns are sortable (press `s` to cycle sort field). The list supports fuzzy filtering (press `/`).
+### 8.4 Confirm Dialog
 
----
-
-## 9. Key Bindings
-
-```
-Global:
-  q / Ctrl+C       Quit
-  1-4               Switch to tab (Containers, Images, Volumes, Networks)
-  ?                 Toggle help overlay
-  + / -             Cycle screen mode
-  /                 Filter/search
-  Esc               Clear filter / close modal / exit fullscreen
-
-Container List:
-  j / Down          Move cursor down
-  k / Up            Move cursor up
-  Enter             Focus detail panel
-  s                 Stop container (with confirmation)
-  r                 Restart container
-  d                 Remove container (with confirmation)
-  l                 View logs (switches to log tab in detail)
-  E                 Exec shell into container
-  e                 Toggle show/hide stopped containers
-  S                 Sort by next column
-  p                 Pause/unpause container
-
-Log Viewer:
-  g / Home          Scroll to top
-  G / End           Scroll to bottom
-  / (in log view)   Search within logs
-  f                 Toggle follow mode (auto-scroll)
-  w                 Toggle line wrap
-```
+| Key | Action |
+|-----|--------|
+| `y` / `Enter` | Confirm action |
+| `n` / `Esc` | Cancel |
 
 ---
 
-## 10. Build & Distribution
+## 9. Build & Distribution
 
-### 10.1 Build
+### 9.1 Build
 
 ```makefile
-# Makefile
 BINARY_NAME := docker-tui
-VERSION := $(shell git describe --tags --always --dirty)
-COMMIT := $(shell git rev-parse --short HEAD)
-DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -s -w \
-    -X docker-tui/internal/version.Version=$(VERSION) \
-    -X docker-tui/internal/version.Commit=$(COMMIT) \
-    -X docker-tui/internal/version.Date=$(DATE)
+    -X github.com/k3vur/tug/internal/version.Version=$(VERSION) \
+    -X github.com/k3vur/tug/internal/version.Commit=$(COMMIT) \
+    -X github.com/k3vur/tug/internal/version.Date=$(DATE)
 
-.PHONY: build
 build:
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY_NAME) .
-
-.PHONY: build-all
-build-all:
-	GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY_NAME)-linux-amd64 .
-	GOOS=linux GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY_NAME)-linux-arm64 .
-	GOOS=darwin GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY_NAME)-darwin-amd64 .
-	GOOS=darwin GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY_NAME)-darwin-arm64 .
-
-.PHONY: test
-test:
-	go test ./... -race -cover
-
-.PHONY: lint
-lint:
-	golangci-lint run ./...
 ```
 
-### 10.2 GoReleaser Configuration
+Available make targets: `build`, `run`, `clean`, `test`, `lint`, `fmt`, `vet`, `check` (fmt + vet + lint + test).
 
-```yaml
-# .goreleaser.yaml
-version: 2
-builds:
-  - main: .
-    binary: docker-tui
-    env:
-      - CGO_ENABLED=0
-    goos:
-      - linux
-      - darwin
-    goarch:
-      - amd64
-      - arm64
-    ldflags:
-      - -s -w
-      - -X docker-tui/internal/version.Version={{.Version}}
-      - -X docker-tui/internal/version.Commit={{.ShortCommit}}
-      - -X docker-tui/internal/version.Date={{.Date}}
+### 9.2 Entry Point
 
-archives:
-  - format: tar.gz
-    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
-
-brews:
-  - repository:
-      owner: <github-org>
-      name: homebrew-tap
-    homepage: "https://github.com/<github-org>/docker-tui"
-    description: "A k9s-style TUI for managing Docker containers"
-    install: |
-      bin.install "docker-tui"
-
-checksum:
-  name_template: "checksums.txt"
-
-changelog:
-  sort: asc
-  filters:
-    exclude:
-      - "^docs:"
-      - "^test:"
-      - "^chore:"
-```
-
-### 10.3 Distribution Channels
-
-1. **GitHub Releases:** Automated via GoReleaser on tag push. Produces tarballs + checksums for each OS/arch.
-2. **Homebrew:** `brew install <org>/tap/docker-tui` via a Homebrew tap repository auto-updated by GoReleaser.
-3. **Go install:** `go install github.com/<org>/docker-tui@latest` for Go developers.
-4. **AUR (Arch Linux):** Community package, low-priority.
-
-### 10.4 Configuration
-
-Config file location (following XDG convention):
-- `$XDG_CONFIG_HOME/docker-tui/config.yaml` (typically `~/.config/docker-tui/config.yaml`)
-- Fallback: `~/.docker-tui.yaml`
-
-```yaml
-# config.yaml
-docker:
-  host: ""                    # empty = use DOCKER_HOST env or default socket
-  tls_verify: false
-  cert_path: ""
-
-ui:
-  theme: "dark"               # "dark" | "light" | "auto"
-  refresh_interval: "2s"      # container list poll interval
-  show_stopped: false         # show stopped containers by default
-  default_shell: ""           # empty = auto-detect (/bin/bash -> /bin/sh)
-  log_buffer_size: 10000      # max lines per container log buffer
-  log_tail_lines: 200         # initial lines to fetch when opening logs
-  timestamp_format: "15:04:05" # Go time format for log timestamps
-  confirm_destructive: true   # require confirmation for stop/remove
-
-keybindings:
-  # Override default key bindings
-  quit: "q"
-  exec_shell: "E"
-  stop_container: "s"
-  restart_container: "r"
-```
+`main.go` parses two flags (`--docker-host`, `--version`), creates a `docker.Client`, and runs a `tea.Program` with alt screen and mouse cell motion enabled.
 
 ---
 
-## 11. Key Technical Risks and Mitigations
+## 10. Testing Strategy
 
-### 11.1 Terminal Compatibility
+### 10.1 Current Tests
 
-| Risk                                    | Mitigation                                                |
-|-----------------------------------------|-----------------------------------------------------------|
-| Terminals with limited color support    | Detect via `$TERM`/`$COLORTERM`; degrade to 256/16 colors |
-| Windows Terminal differences            | Not in scope (Linux + macOS only initially)               |
-| tmux/screen rendering artifacts         | Bubble Tea handles this; test in CI with tmux             |
-| Unicode/emoji width miscalculation      | Use `go.uber.org/runewidth` for accurate width calc       |
-| SSH sessions with latency               | Frame rate auto-adjusts; keep frames small                |
+Tests use **stdlib `testing` only** (no external test frameworks). All tests are **same-package** (white-box) and run without a Docker daemon.
 
-### 11.2 Performance with 100+ Containers
+| File | Tests |
+|------|-------|
+| `internal/app/model_test.go` | `formatBytes`, `formatDuration`, `fuzzyMatch`, `titleCase` |
+| `internal/docker/containers_test.go` | `formatPorts`, `shortenImage` |
+| `internal/docker/stats_test.go` | `calculateCPUPercent`, `calculateMemPercent` |
 
-| Risk                                    | Mitigation                                                |
-|-----------------------------------------|-----------------------------------------------------------|
-| Slow ContainerList with many containers | Use `Filters` to query only running containers by default |
-| Stats streaming for all containers      | Stream stats only for the selected container              |
-| Table rendering with 100+ rows          | Bubbles table uses virtual scrolling (renders only visible rows) |
-| Log streaming from chatty containers    | Ring buffer caps memory; batch flushes to viewport        |
+All tests are table-driven. Run with `make test` or `go test ./... -race`.
 
-Benchmark target: `ContainerList` for 200 containers should complete in < 100ms. The Docker API typically returns this in ~20-50ms on a local socket.
+### 10.2 Not Yet Implemented
 
-### 11.3 Memory Management
-
-| Component        | Budget       | Strategy                                       |
-|------------------|--------------|-------------------------------------------------|
-| Container list   | ~1 MB        | Slice of structs, replaced on each refresh      |
-| Stats cache      | ~100 KB      | Map of latest snapshot per container, no history |
-| Log buffers      | ~50 MB max   | Ring buffer, 10K lines * ~500 bytes * 5 cached  |
-| Exec sessions    | Minimal      | Terminal handed off; TUI suspended               |
-| UI strings       | ~1 MB        | Rebuilt each frame, GC'd immediately             |
-
-Total expected memory: 15-60 MB depending on log activity. This is acceptable for a desktop tool.
-
-### 11.4 Docker API Version Differences
-
-| Risk                                    | Mitigation                                                |
-|-----------------------------------------|-----------------------------------------------------------|
-| API field missing in older versions     | `WithAPIVersionNegotiation()` auto-downgrades             |
-| Stats response format changes           | Defensive decoding with zero-value fallbacks              |
-| Missing features on old Docker          | Check `apiVersion` at startup; disable unsupported views  |
-| Podman compatibility                    | Podman exposes Docker-compatible API; test in CI          |
-
-### 11.5 Connection Reliability
-
-| Risk                                    | Mitigation                                                |
-|-----------------------------------------|-----------------------------------------------------------|
-| Docker daemon restarts                  | Event stream reconnects with exponential backoff          |
-| Socket permission denied                | Clear error message at startup with remediation steps     |
-| Remote daemon network interruption      | Detect broken pipe; reconnect with status indicator       |
-| Context deadline on slow daemons        | Configurable timeout; default 10s for list, 30s for exec  |
-
-Reconnection strategy:
-
-```go
-func (c *Client) reconnectLoop(ctx context.Context) {
-    backoff := 1 * time.Second
-    maxBackoff := 30 * time.Second
-
-    for {
-        select {
-        case <-ctx.Done():
-            return
-        case <-time.After(backoff):
-            _, err := c.api.Ping(ctx)
-            if err == nil {
-                c.connected = true
-                backoff = 1 * time.Second
-                return
-            }
-            c.connected = false
-            backoff = min(backoff*2, maxBackoff)
-        }
-    }
-}
-```
+- Docker client mock / `ContainerBackend` interface for unit testing SDK interactions
+- Integration tests with real Docker daemon
+- View snapshot tests
+- Terminal interaction tests with `teatest`
 
 ---
 
-## 12. Testing Strategy
+## 11. Concurrency Patterns
 
-### 12.1 Unit Tests
+### 11.1 Persistent Goroutines
 
-- **Docker client wrapper:** Mock the Docker SDK interface using a `DockerAPIClient` interface. The SDK already defines this as `client.CommonAPIClient`.
-- **Ring buffer:** Pure data structure, straightforward unit tests.
-- **State transitions:** Test `Update()` with specific `Msg` inputs, assert Model changes.
-- **View rendering:** Snapshot tests comparing `View()` output strings (using `github.com/charmbracelet/x/exp/teatest`).
+Two long-lived goroutine patterns avoid goroutine leaks:
 
-### 12.2 Integration Tests
+**Event stream:** `startEventStream()` creates one goroutine + buffered channel (64). The goroutine runs `SubscribeEvents()` which blocks on the Docker event API. `listenForEvent()` reads one event at a time as a `tea.Cmd`. Context cancellation from `eventCancel` shuts down both.
 
-- Use `testcontainers-go` to spin up real Docker containers in CI.
-- Test the full `ListContainers -> Stats -> Logs -> Exec` flow against a real daemon.
-- Test reconnection behavior by stopping and restarting the Docker daemon in CI.
+**Log stream:** `startLogStream()` creates one goroutine + buffered channel (256). The goroutine runs `StreamLogs()` which blocks on the Docker log API. `streamLogsCmd()` batches from the channel. Context cancellation from `logCancel` shuts down both.
 
-### 12.3 Terminal Tests
+### 11.2 Stats Collection
 
-- Use `teatest` (Charm's testing library) for automated TUI interaction tests.
-- Manual testing matrix: iTerm2, Terminal.app, Alacritty, kitty, tmux, ssh sessions.
+Stats fetching runs sequentially through all visible container IDs within a single `tea.Cmd` goroutine. Each container gets a 3-second timeout. This is simple but could be slow with many containers. A parallel fan-out with `sync.WaitGroup` would improve throughput.
 
----
+### 11.3 Context Management
 
-## 13. Development Phases
-
-### Phase 1: Foundation (Weeks 1-2)
-- Project scaffolding with Go modules
-- Docker client wrapper with `ListContainers`, `Ping`, `Events`
-- Basic Bubble Tea app with container table
-- Keyboard navigation and container selection
-
-### Phase 2: Core Features (Weeks 3-4)
-- Log streaming with ring buffer and viewport
-- Stats streaming with CPU/memory display
-- Container actions (stop, restart, remove with confirmation)
-- Filter/search functionality
-
-### Phase 3: Advanced Features (Weeks 5-6)
-- Exec sessions (shell into container)
-- Container inspect view
-- Multi-tab interface (Images, Volumes, Networks)
-- Configuration file support
-
-### Phase 4: Polish (Weeks 7-8)
-- Theme support (dark/light)
-- Homebrew distribution via GoReleaser
-- CI/CD pipeline
-- Documentation and README
-- Performance testing with 100+ containers
+Every Docker API call uses `context.WithTimeout`:
+- Ping: 5s
+- Container list: 10s
+- Stop/restart: 30s
+- Remove/pause/unpause: 10s
+- Stats: 3s per container
+- Logs: cancelled when leaving log screen
+- Events: cancelled on program exit
 
 ---
 
-## 14. References
+## 12. Architectural Risks and Known Limitations
+
+### 12.1 Known Issues
+
+| Issue | Impact | Notes |
+|-------|--------|-------|
+| `--docker-host` not forwarded to shell exec | Shell may use wrong daemon | The `docker exec` CLI reads its own config |
+| No event debouncing | Extra API calls during `docker-compose up` | Each event triggers a full container list refresh |
+| Sequential stats collection | Slow with many containers | Could be parallelized |
+| No minimum terminal size check | Rendering artifacts below ~40 cols | Should degrade gracefully |
+| No `NO_COLOR` / `TERM=dumb` support | Inaccessible in monochrome terminals | Should disable colors |
+
+### 12.2 Memory Profile
+
+| Component | Budget | Strategy |
+|-----------|--------|----------|
+| Container list | ~1 MB | Slice of structs, replaced each refresh |
+| Filtered list | ~1 MB | Copy of container list |
+| Stats cache | ~100 KB | Map of latest snapshot per container |
+| Log buffer | ~5 MB max | 10K lines * ~500 bytes |
+| UI strings | ~1 MB | Rebuilt each frame, GC'd immediately |
+
+Total expected: 10-15 MB typical, up to ~20 MB with full log buffer.
+
+---
+
+## 13. References
 
 - [Bubble Tea Framework](https://github.com/charmbracelet/bubbletea) -- Go TUI framework using the Elm Architecture
-- [Bubbles Components](https://github.com/charmbracelet/bubbles) -- Pre-built TUI components (table, list, viewport, spinner)
+- [Bubbles Components](https://github.com/charmbracelet/bubbles) -- Pre-built TUI components
 - [Lip Gloss](https://github.com/charmbracelet/lipgloss) -- Style definitions for terminal rendering
-- [Docker Engine Go SDK](https://pkg.go.dev/github.com/docker/docker/client) -- Official Docker client library for Go
-- [lazydocker](https://github.com/jesseduffield/lazydocker) -- Existing Go TUI for Docker (uses gocui, not Bubble Tea)
-- [k9s](https://github.com/derailed/k9s) -- Go TUI for Kubernetes (uses tview, architectural reference)
-- [Ratatui](https://ratatui.rs/) -- Rust TUI framework (considered, not recommended)
-- [Textual](https://textual.textualize.io/) -- Python TUI framework (considered, not recommended)
+- [Moby SDK (client)](https://pkg.go.dev/github.com/moby/moby/client) -- Docker client library (split modules)
+- [Moby SDK (API types)](https://pkg.go.dev/github.com/moby/moby/api) -- Docker API type definitions
+- [lazydocker](https://github.com/jesseduffield/lazydocker) -- Go TUI for Docker (architectural reference)
+- [k9s](https://github.com/derailed/k9s) -- Go TUI for Kubernetes (UX reference)

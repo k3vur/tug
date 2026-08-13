@@ -16,32 +16,37 @@ A k9s-style terminal UI for managing Docker containers, built for users who've s
 docker-tui/
 ├── main.go                          # Entry point: flags, client init, tea.Program
 ├── go.mod / go.sum                  # Module: github.com/k3vur/tug
-├── Makefile                         # build, run, clean, test, lint targets
+├── Makefile                         # build, run, clean, test, lint, fmt, vet, check targets
 │
 ├── internal/
 │   ├── app/                         # Bubble Tea application layer
-│   │   ├── model.go                 # Root Model struct, Init(), Update(), View()
+│   │   ├── model.go                 # Root Model struct, Init(), Update(), View(), all renderers
 │   │   ├── messages.go              # All Msg type definitions
 │   │   ├── commands.go              # All Cmd factories (async operations)
-│   │   └── keymap.go                # Key binding definitions
+│   │   ├── keymap.go                # Key binding definitions (KeyMap struct + DefaultKeyMap)
+│   │   └── model_test.go            # Tests: formatBytes, formatDuration, fuzzyMatch, titleCase
 │   │
 │   ├── docker/                      # Docker SDK wrapper
-│   │   ├── client.go                # Client init, socket discovery, Ping
-│   │   ├── containers.go            # List, stop, restart, remove, pause, inspect
+│   │   ├── client.go                # Client init, socket discovery, Ping, Close, ContextName
+│   │   ├── containers.go            # List, stop, restart, remove, pause, unpause, inspect
 │   │   ├── stats.go                 # Stats streaming (CPU, memory, network, PIDs)
 │   │   ├── logs.go                  # Log streaming (TTY + multiplexed formats)
-│   │   ├── exec.go                  # Shell exec via docker CLI
+│   │   ├── exec.go                  # Shell exec via docker CLI (not SDK)
 │   │   ├── events.go                # Docker event subscription
-│   │   └── types.go                 # Domain types: ContainerInfo, StatSnapshot, etc.
+│   │   ├── types.go                 # Domain types: ContainerInfo, StatSnapshot, LogLine, DockerEvent
+│   │   ├── containers_test.go       # Tests: formatPorts, shortenImage
+│   │   └── stats_test.go            # Tests: calculateCPUPercent, calculateMemPercent
 │   │
 │   ├── ui/
-│   │   └── styles.go                # Lip Gloss styles, colors, status/resource styling
+│   │   └── styles.go                # Lip Gloss styles, colors, StatusStyle, ResourceStyle
 │   │
 │   └── version/
 │       └── version.go               # Build-time version info (ldflags)
 │
+├── CLAUDE.md                        # Development guide for AI agents
 ├── UX_SPEC.md                       # Full UX specification (design reference)
-└── ARCHITECTURE.md                  # Technical architecture document
+├── ARCHITECTURE.md                  # Technical architecture document
+└── IMPLEMENTATION.md                # This file
 ```
 
 ---
@@ -49,7 +54,7 @@ docker-tui/
 ## Architecture Decisions
 
 ### 1. UX: Single view with overlays (not tabs)
-The UX spec won over the architecture doc's tab proposal. One main container list view with full-screen overlays for logs, inspect, and help. Simpler mental model.
+The UX spec won over the architecture doc's original tab proposal. One main container list view with full-screen overlays for logs, inspect, and help. Simpler mental model, no tab switching.
 
 ### 2. Docker SDK: Moby split modules
 Uses the new split module layout:
@@ -58,9 +63,9 @@ Uses the new split module layout:
 
 Key API differences from older `docker/docker` SDK:
 - `ContainerList` returns `ContainerListResult{Items: []container.Summary}`
-- All methods return `*Result` types
+- All mutating methods return `*Result` types (typically ignored)
 - Option types live in the `client` package (`client.ContainerStopOptions`, etc.)
-- Filters use `client.Filters{}` (not a separate `filters` package)
+- Filters use `client.Filters{}.Add()` (not a separate `filters` package)
 - `Port` is now `container.PortSummary`
 - `State` is `container.ContainerState` (named string type, needs `string()` cast)
 - `Ping` requires `client.PingOptions{}`
@@ -76,6 +81,12 @@ Avoids goroutine leaks. Two long-lived goroutine patterns:
 - **Event stream:** `startEventStream()` creates one goroutine + channel; `listenForEvent()` reads one event at a time, re-invoked after each event.
 - **Log stream:** `startLogStream()` creates one goroutine + channel; `streamLogsCmd()` batches lines from the channel (50ms flush / 100 line cap), re-invoked after each batch.
 
+### 6. Deferred connection check
+`NewClient` does not ping at construction time. The ping happens asynchronously via `Init() -> pingDocker()`, allowing the TUI to show a graceful "Cannot connect" screen with auto-retry every 5 seconds.
+
+### 7. All rendering in model.go
+Rendering logic lives in `model.go` as methods on Model (`viewMain`, `viewLogs`, `viewInspect`, `viewHelp`, `viewDisconnected`) rather than being split across separate UI component files. The `ui/` package contains only Lip Gloss style definitions.
+
 ---
 
 ## Key Patterns
@@ -86,23 +97,25 @@ All state lives in `Model`. `Update()` receives messages, returns new model + co
 ### Message flow
 ```
 User input / Timer / Docker event
-    → tea.Msg
-    → Update() modifies Model, returns tea.Cmd
-    → Cmd runs async (goroutine), produces next Msg
-    → View() renders from Model
+    -> tea.Msg
+    -> Update() modifies Model, returns tea.Cmd
+    -> Cmd runs async (goroutine), produces next Msg
+    -> View() renders from Model
 ```
 
 ### Message types (messages.go)
 | Message | Trigger | Effect |
 |---------|---------|--------|
-| `ConnOKMsg` | Ping success | Start event stream, fetch containers |
+| `ConnOKMsg` | Ping success | Start event stream, fetch containers, start tick |
 | `ConnErrMsg` | Ping failure | Show disconnected screen, retry in 5s |
-| `TickMsg` | Every 2s | Refresh container list + stats |
-| `ContainerListMsg` | API response | Replace container list, refilter, resort |
-| `StatsAllMsg` | API response | Update stats cache for all visible containers |
+| `TickMsg` | Every 2s (connected) or 5s (disconnected) | Refresh container list + stats, or retry ping |
+| `ContainerListMsg` | API response | Replace container list, refilter, resort, clamp cursor |
+| `StatsAllMsg` | API response | Merge stats for all visible containers into cache |
 | `DockerEventMsg` | Event stream | Immediate container list refresh |
-| `LogBatchMsg` | Log channel | Append lines, respect ring buffer (10k lines) |
-| `ContainerActionMsg` | Stop/restart/etc | Show notification, refresh list |
+| `LogBatchMsg` | Log channel | Append lines, trim ring buffer (10k lines) |
+| `LogErrMsg` | Log stream error/cancel | No-op (stream already stopped) |
+| `ContainerActionMsg` | Stop/restart/delete/pause/shell | Show notification, refresh list |
+| `ClearNotificationMsg` | 4s after action | Clear header notification |
 
 ### Screens
 | Screen | Key to enter | Key to exit |
@@ -116,7 +129,7 @@ User input / Timer / Docker event
 | Key | Action | Context |
 |-----|--------|---------|
 | `j`/`k` or arrows | Navigate | All views |
-| `g`/`G` | Jump top/bottom | All views |
+| `g`/`G` or Home/End | Jump top/bottom | All views |
 | `Ctrl-d`/`Ctrl-u` | Page down/up | All views |
 | `l` | View logs | Main + Inspect |
 | `s` | Shell into container | Main + Inspect |
@@ -126,7 +139,7 @@ User input / Timer / Docker event
 | `p` | Pause/unpause | Main |
 | `a` | Toggle show stopped | Main |
 | `i` | Toggle ID column | Main |
-| `1`-`6` | Sort by column | Main |
+| `1`-`6` | Sort by column (toggle direction) | Main |
 | `/` | Filter | Main |
 | `?` | Help | Main |
 | `f` | Toggle follow | Logs |
@@ -153,9 +166,9 @@ ID column toggled separately with `i`.
 | Data | Method | Interval |
 |------|--------|----------|
 | Container list | Polling (`ContainerList` API) | 2 seconds |
-| Container stats | One-shot fetch for all visible containers | Every tick (2s) |
-| Logs | Persistent stream via channel | Real-time (50ms batching) |
-| Events | Persistent subscription | Real-time |
+| Container stats | One-shot batch fetch for all visible containers | Every tick (2s) |
+| Logs | Persistent stream via channel | Real-time (50ms / 100-line batching) |
+| Events | Persistent subscription via channel | Real-time |
 | Connectivity | Ping on startup, retry on failure | 5 seconds |
 
 ---
@@ -178,7 +191,7 @@ ID column toggled separately with `i`.
 ### P2 (Minor)
 - **Stale stats cache:** `pruneStatsCache()` runs on each container list refresh.
 - **Ctrl+C handled globally:** Works from any screen.
-- **Inspect actions:** `x`/`r` keys work in inspect view.
+- **Inspect actions:** `x`/`r`/`l`/`s` keys work in inspect view.
 - **Help text:** Removed command mode reference (not yet implemented).
 
 ---
@@ -188,21 +201,24 @@ ID column toggled separately with `i`.
 ### Missing from UX Spec
 | Feature | Priority | Notes |
 |---------|----------|-------|
-| Command mode (`:`) | Medium | `:q`, `:sort`, `:filter`, `:all` |
+| Command mode (`:`) | Medium | `:q`, `:sort`, `:filter`, `:all` -- keybinding defined but not wired |
 | Log search (`/` in log view) | Medium | Highlight matches, `n`/`N` navigation |
-| Config file | Low | `~/.config/docker-tui/config.yaml` |
+| Timestamps toggle in logs (`t`) | Low | Toggle timestamp display on/off |
+| Config file | Low | `~/.config/docker-tui/config.yaml` for keybindings, refresh intervals, etc. |
 | Mouse click on rows | Low | Mouse wheel scrolling works via Bubble Tea |
-| Timestamps toggle in logs (`t`) | Low | |
-| Full inspect view | Medium | Networks, mounts, env vars (with secret redaction) |
-| Fuzzy filter result count | Low | "showing X of Y" in filter bar |
+| Full inspect view | Medium | Networks, mounts, env vars with secret redaction (`Ctrl-s` to reveal) |
+| Fuzzy filter result count in filter bar | Low | "showing X of Y" while typing (currently only shown when filter is locked) |
+| Sort direction indicator in UX spec style | Low | Currently uses `^`/`v` which matches spec |
+| Transient notification for "container disappeared" | Low | Spec section 8.3 |
 
-### Missing from Architecture Doc
+### Missing from Architecture Doc (now updated)
 | Feature | Priority | Notes |
 |---------|----------|-------|
 | `ContainerBackend` interface | Low | For testability / Podman support |
 | Event debouncing | Low | Coalesce rapid events (e.g., docker-compose up) |
-| Log ring buffer as separate data structure | Low | Currently using slice append + trim |
+| Log ring buffer as formal data structure | Low | Currently using slice append + trim (works fine) |
 | LRU log cache across containers | Low | Currently discards logs on container switch |
+| Parallel stats collection | Low | Currently sequential; slow with 50+ containers |
 
 ### P2 Bugs Still Open
 | Bug | Notes |
@@ -210,6 +226,7 @@ ID column toggled separately with `i`.
 | `--docker-host` not passed to exec CLI | Shell exec uses `docker exec` which reads its own config |
 | Small terminal handling | No minimum size check or graceful degradation below ~40 cols |
 | No `NO_COLOR` / `TERM=dumb` support | Should disable colors for accessibility |
+| Inspect view has no upper scroll bound | `inspectOffset` can increment beyond content length |
 
 ---
 
@@ -221,16 +238,19 @@ make build
 # or: go build -o docker-tui .
 
 # Run
-./docker-tui
+./bin/docker-tui
 
 # Run with specific Docker host
-./docker-tui --docker-host unix:///path/to/docker.sock
+./bin/docker-tui --docker-host unix:///path/to/docker.sock
 
 # Version
-./docker-tui --version
+./bin/docker-tui --version
 
 # Build with version info
-make build VERSION=v1.0.0
+make build
+
+# Run all checks (fmt + vet + lint + test)
+make check
 ```
 
 ---
