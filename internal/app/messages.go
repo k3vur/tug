@@ -75,3 +75,9 @@ type InspectDataMsg struct {
 
 // ConnOKMsg indicates the Docker daemon is reachable.
 type ConnOKMsg struct{}
+
+// ShellErrInfo holds information for the shell-not-available error dialog.
+type ShellErrInfo struct {
+	ContainerName string
+	Err           error
+}

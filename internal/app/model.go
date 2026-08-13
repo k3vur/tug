@@ -46,10 +46,11 @@ type ConfirmAction struct {
 
 // Model is the root application state.
 type Model struct {
-	client      *docker.Client
-	connected   bool
-	connErr     error
-	contextName string
+	client           *docker.Client
+	connected        bool
+	connErr          error
+	permissionDenied bool
+	contextName      string
 
 	// Container data
 	containers  []docker.ContainerInfo
@@ -72,15 +73,20 @@ type Model struct {
 	screen     Screen
 	prevScreen Screen
 
+	// Command mode
+	commandMode  bool
+	commandInput textinput.Model
+
 	// Log viewer state
-	logLines       []string
-	logContainerID string
-	logFollow      bool
-	logWrap        bool
-	logOffset      int
-	logCancel      context.CancelFunc
-	logCtxVal      context.Context     // context for current log stream
-	logCh          chan docker.LogLine // persistent log channel
+	logLines          []string
+	logContainerID    string
+	logFollow         bool
+	logWrap           bool
+	logShowTimestamps bool
+	logOffset         int
+	logCancel         context.CancelFunc
+	logCtxVal         context.Context     // context for current log stream
+	logCh             chan docker.LogLine // persistent log channel
 
 	// Inspect state
 	inspectContainer  *docker.ContainerInfo
@@ -94,6 +100,9 @@ type Model struct {
 	logSearchText    string
 	logSearchMatches []int // line indices that match
 	logSearchIdx     int   // current match index (-1 = none)
+
+	// Shell error dialog
+	shellErr *ShellErrInfo
 
 	// Confirm dialog
 	confirm *ConfirmAction
@@ -128,19 +137,27 @@ func NewModel(client *docker.Client) Model {
 	si.TextStyle = ui.FilterInputStyle
 	si.CharLimit = 200
 
+	ci := textinput.New()
+	ci.Prompt = ":"
+	ci.PromptStyle = ui.FilterPromptStyle
+	ci.TextStyle = ui.FilterInputStyle
+	ci.CharLimit = 200
+
 	return Model{
-		client:         client,
-		connected:      false,
-		statsCache:     make(map[string]docker.StatSnapshot),
-		sortField:      SortName,
-		sortAsc:        true,
-		logFollow:      true,
-		logWrap:        true,
-		filterInput:    ti,
-		logSearchInput: si,
-		logSearchIdx:   -1,
-		keys:           DefaultKeyMap(),
-		screen:         ScreenMain,
+		client:            client,
+		connected:         false,
+		statsCache:        make(map[string]docker.StatSnapshot),
+		sortField:         SortName,
+		sortAsc:           true,
+		logFollow:         true,
+		logWrap:           true,
+		logShowTimestamps: true,
+		filterInput:       ti,
+		logSearchInput:    si,
+		logSearchIdx:      -1,
+		commandInput:      ci,
+		keys:              DefaultKeyMap(),
+		screen:            ScreenMain,
 	}
 }
 
@@ -180,6 +197,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ConnErrMsg:
 		m.connected = false
 		m.connErr = msg.Err
+		if msg.Err != nil && strings.Contains(strings.ToLower(msg.Err.Error()), "permission denied") {
+			m.permissionDenied = true
+			return m, nil
+		}
+		m.permissionDenied = false
 		return m, tea.Tick(5*time.Second, func(t time.Time) tea.Msg {
 			return TickMsg(t)
 		})
@@ -262,6 +284,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		)
 
 	case ContainerActionMsg:
+		if msg.Action == "shell" && msg.Err != nil {
+			m.shellErr = &ShellErrInfo{
+				ContainerName: msg.Name,
+				Err:           msg.Err,
+			}
+			return m, nil
+		}
 		if msg.Err != nil {
 			m.notification = fmt.Sprintf("Failed to %s %q: %s", msg.Action, msg.Name, msg.Err)
 			m.notificationLvl = "error"
@@ -307,9 +336,19 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 
+	// Shell error dialog intercepts all keys
+	if m.shellErr != nil {
+		return m.handleShellErrKey(msg)
+	}
+
 	// Confirm dialog intercepts all keys
 	if m.confirm != nil {
 		return m.handleConfirmKey(msg)
+	}
+
+	// Command mode input
+	if m.commandMode {
+		return m.handleCommandKey(msg)
 	}
 
 	// Filter input mode
@@ -345,6 +384,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filtering = true
 		m.filterInput.Focus()
 		return m, m.filterInput.Focus()
+
+	case matchKey(msg, m.keys.Command):
+		m.commandMode = true
+		m.commandInput.SetValue("")
+		m.commandInput.Focus()
+		return m, m.commandInput.Focus()
 
 	case matchKey(msg, m.keys.Down):
 		if m.cursor < len(m.filtered)-1 {
@@ -480,6 +525,149 @@ func (m Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// knownCommands is the list of command-mode commands for auto-complete.
+var knownCommands = []string{"quit", "q", "filter", "sort", "all"}
+
+func (m Model) handleCommandKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.commandMode = false
+		m.commandInput.SetValue("")
+		m.commandInput.Blur()
+		return m, nil
+	case "enter":
+		m.commandMode = false
+		cmdText := m.commandInput.Value()
+		m.commandInput.SetValue("")
+		m.commandInput.Blur()
+		return m.executeCommand(cmdText)
+	case "tab":
+		val := m.commandInput.Value()
+		completed := commandAutoComplete(val)
+		if completed != val {
+			m.commandInput.SetValue(completed)
+			m.commandInput.CursorEnd()
+		}
+		return m, nil
+	default:
+		var cmd tea.Cmd
+		m.commandInput, cmd = m.commandInput.Update(msg)
+		return m, cmd
+	}
+}
+
+func (m Model) executeCommand(cmdText string) (tea.Model, tea.Cmd) {
+	parts := strings.Fields(strings.TrimSpace(cmdText))
+	if len(parts) == 0 {
+		return m, nil
+	}
+
+	command := strings.ToLower(parts[0])
+
+	switch command {
+	case "q", "quit":
+		return m, tea.Quit
+
+	case "filter":
+		text := ""
+		if len(parts) > 1 {
+			text = strings.Join(parts[1:], " ")
+		}
+		m.filterText = text
+		m.filterInput.SetValue(text)
+		m.applyFilter()
+		m.sortContainers()
+		if m.cursor >= len(m.filtered) {
+			m.cursor = max(0, len(m.filtered)-1)
+		}
+		return m, nil
+
+	case "sort":
+		if len(parts) < 2 {
+			m.notification = "Usage: sort <column> (name, image, status, cpu, mem, uptime)"
+			m.notificationLvl = "error"
+			return m, clearNotificationAfter(3 * time.Second)
+		}
+		col := strings.ToLower(parts[1])
+		field, ok := parseSortColumn(col)
+		if !ok {
+			m.notification = fmt.Sprintf("Unknown sort column %q. Use: name, image, status, cpu, mem, uptime", col)
+			m.notificationLvl = "error"
+			return m, clearNotificationAfter(3 * time.Second)
+		}
+		m.toggleSort(field)
+		return m, nil
+
+	case "all":
+		m.showStopped = !m.showStopped
+		return m, fetchContainers(m.client, m.showStopped)
+
+	default:
+		m.notification = fmt.Sprintf("Unknown command: %q", command)
+		m.notificationLvl = "error"
+		return m, clearNotificationAfter(3 * time.Second)
+	}
+}
+
+// parseSortColumn maps a column name to a SortField.
+func parseSortColumn(col string) (SortField, bool) {
+	switch col {
+	case "name":
+		return SortName, true
+	case "image":
+		return SortImage, true
+	case "status":
+		return SortStatus, true
+	case "cpu":
+		return SortCPU, true
+	case "mem", "memory":
+		return SortMem, true
+	case "uptime":
+		return SortUptime, true
+	default:
+		return SortName, false
+	}
+}
+
+// commandAutoComplete completes a partial command from the known list.
+func commandAutoComplete(partial string) string {
+	if partial == "" {
+		return partial
+	}
+
+	// Check if we're completing the first word or a subcommand argument
+	parts := strings.Fields(partial)
+	if len(parts) > 1 {
+		// Auto-complete sort column names
+		if strings.ToLower(parts[0]) == "sort" {
+			prefix := strings.ToLower(parts[1])
+			sortCols := []string{"name", "image", "status", "cpu", "mem", "uptime"}
+			for _, col := range sortCols {
+				if strings.HasPrefix(col, prefix) && col != prefix {
+					return parts[0] + " " + col
+				}
+			}
+		}
+		return partial
+	}
+
+	lower := strings.ToLower(partial)
+	for _, cmd := range knownCommands {
+		if strings.HasPrefix(cmd, lower) && cmd != lower {
+			return cmd
+		}
+	}
+	return partial
+}
+
+func (m Model) handleShellErrKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "enter", "esc":
+		m.shellErr = nil
+	}
+	return m, nil
+}
+
 func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
@@ -578,6 +766,9 @@ func (m Model) handleLogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "w":
 		m.logWrap = !m.logWrap
+		return m, nil
+	case "t":
+		m.logShowTimestamps = !m.logShowTimestamps
 		return m, nil
 	case "j", "down":
 		m.logFollow = false
@@ -925,12 +1116,33 @@ func (m Model) viewTooSmall() string {
 }
 
 func (m Model) viewDisconnected() string {
+	if m.permissionDenied {
+		return m.viewPermissionDenied()
+	}
+
 	msg := "Cannot connect to the Docker daemon.\n\n"
 	msg += "Is Docker (or Rancher Desktop) running?\n\n"
 	if m.connErr != nil {
 		msg += ui.ErrorStyle.Render(fmt.Sprintf("Error: %s", m.connErr)) + "\n\n"
 	}
 	msg += ui.WarnStyle.Render("Retrying every 5 seconds...") + "\n"
+	msg += ui.FooterDescStyle.Render("Press q to quit.")
+
+	style := lipgloss.NewStyle().
+		Width(m.width).
+		Height(m.height).
+		Align(lipgloss.Center, lipgloss.Center)
+	return style.Render(msg)
+}
+
+func (m Model) viewPermissionDenied() string {
+	msg := ui.ErrorStyle.Render("Permission denied") + "\n\n"
+	msg += "Cannot access the Docker socket.\n"
+	msg += "Try running with sudo or adding your user\n"
+	msg += "to the \"docker\" group.\n\n"
+	if m.connErr != nil {
+		msg += ui.ErrorStyle.Render(fmt.Sprintf("Error: %s", m.connErr)) + "\n\n"
+	}
 	msg += ui.FooterDescStyle.Render("Press q to quit.")
 
 	style := lipgloss.NewStyle().
@@ -983,13 +1195,20 @@ func (m Model) viewMain() string {
 		}
 	}
 
+	if m.shellErr != nil {
+		return m.overlayShellErr(b.String())
+	}
+
 	if m.confirm != nil {
 		return m.overlayConfirm(b.String())
 	}
 
-	if m.filtering {
+	switch {
+	case m.filtering:
 		b.WriteString(m.filterInput.View())
-	} else {
+	case m.commandMode:
+		b.WriteString(m.commandInput.View())
+	default:
 		b.WriteString(m.renderFooter())
 	}
 
@@ -1169,9 +1388,8 @@ func (m Model) formatRow(cols []column, values, styledValues map[string]string) 
 func (m Model) renderFooter() string {
 	if m.filterText != "" && !m.filtering {
 		return ui.FooterStyle.Render(
-			ui.FooterKeyStyle.Render("Filter: ") +
+			ui.FooterKeyStyle.Render(fmt.Sprintf("Filter (showing %d of %d): ", len(m.filtered), len(m.containers))) +
 				ui.FilterInputStyle.Render(m.filterText) +
-				ui.FooterDescStyle.Render(fmt.Sprintf("  (%d/%d)", len(m.filtered), len(m.containers))) +
 				"  " + ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" clear"),
 		)
 	}
@@ -1205,6 +1423,33 @@ func (m Model) overlayConfirm(bg string) string {
 			"\n\n" +
 			"              " + ui.FooterKeyStyle.Render("[Y]") + "es    " + ui.FooterKeyStyle.Render("[N]") + "o",
 	)
+
+	lines := strings.Split(bg, "\n")
+	dLines := strings.Split(dialog, "\n")
+	startRow := max(0, (len(lines)-len(dLines))/2)
+
+	for i, dl := range dLines {
+		row := startRow + i
+		if row < len(lines) {
+			pad := max(0, (m.width-lipgloss.Width(dl))/2)
+			lines[row] = strings.Repeat(" ", pad) + dl
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) overlayShellErr(bg string) string {
+	name := m.shellErr.ContainerName
+	content := ui.DialogTitleStyle.Render(fmt.Sprintf("Cannot open shell in %q", name)) +
+		"\n\n" +
+		"No shell found. Tried:\n" +
+		"  /bin/bash  -- not found\n" +
+		"  /bin/sh    -- not found\n" +
+		"  /bin/ash   -- not found\n\n" +
+		"This container may use a distroless or\n" +
+		"scratch base image with no shell.\n\n" +
+		"              " + ui.FooterKeyStyle.Render("[OK]")
+	dialog := ui.DialogStyle.Render(content)
 
 	lines := strings.Split(bg, "\n")
 	dLines := strings.Split(dialog, "\n")
@@ -1273,6 +1518,9 @@ func (m Model) viewLogs() string {
 	rendered := 0
 	for i := offset; i < end && rendered < viewH; i++ {
 		line := m.logLines[i]
+		if !m.logShowTimestamps {
+			line = stripTimestamp(line)
+		}
 		if !m.logWrap && len(line) > m.width {
 			line = line[:m.width-1] + "…"
 		}
@@ -1316,6 +1564,7 @@ func (m Model) viewLogs() string {
 		footer := ui.FooterKeyStyle.Render("<f>") + ui.FooterDescStyle.Render("Follow") + " " +
 			ui.FooterKeyStyle.Render("<w>") + ui.FooterDescStyle.Render("Wrap") + " " +
 			ui.FooterKeyStyle.Render("</>") + ui.FooterDescStyle.Render("Search") + " " +
+			ui.FooterKeyStyle.Render("<t>") + ui.FooterDescStyle.Render("Timestamps") + " " +
 			ui.FooterKeyStyle.Render("<Esc>") + ui.FooterDescStyle.Render("Back")
 		b.WriteString(ui.FooterStyle.Render(footer))
 	}
@@ -1493,12 +1742,14 @@ func (m Model) viewHelp() string {
   FILTERING & SORTING                     p .......... Pause toggle
     / ............... Filter
     1-6 ............. Sort by column      DISPLAY
-                                           a .......... Toggle all
-  GENERAL                                  i .......... Toggle IDs
-    ? ............... This help
-    q, Ctrl-c ...... Quit               LOG VIEWER
-    Esc ............. Back / Cancel        f .......... Follow
-                                           w .......... Wrap lines
+    : ............... Command mode         a .......... Toggle all
+                                           i .......... Toggle IDs
+  GENERAL
+    ? ............... This help          LOG VIEWER
+    q, Ctrl-c ...... Quit                 f .......... Follow
+    Esc ............. Back / Cancel        w .......... Wrap lines
+                                           t .......... Timestamps
+                                           / .......... Search
                                            j/k ........ Scroll
 `
 	var b strings.Builder
@@ -1530,6 +1781,34 @@ func formatBytes(b uint64) string {
 	default:
 		return fmt.Sprintf("%dB", b)
 	}
+}
+
+// stripTimestamp removes a leading ISO 8601 / RFC 3339 timestamp from a log
+// line. Docker log timestamps have the form "2006-01-02T15:04:05.999999999Z ".
+// If no recognisable timestamp prefix is found, the line is returned as-is.
+func stripTimestamp(line string) string {
+	// Minimum RFC3339 is "2006-01-02T15:04:05Z " = 21 chars
+	if len(line) < 21 {
+		return line
+	}
+	// Quick sanity: check for "YYYY-" prefix and 'T' at position 10
+	if line[4] != '-' || line[10] != 'T' {
+		return line
+	}
+	// Find the first space after the timestamp. The timestamp ends before the
+	// space. Docker timestamps always have at least one space separator.
+	idx := strings.IndexByte(line, ' ')
+	if idx < 19 { // minimum RFC3339 without space is 20 chars
+		return line
+	}
+	// Verify the candidate looks like a timestamp by checking for trailing 'Z'
+	// or '+'/'-' offset indicator near the end of the prefix.
+	last := line[idx-1]
+	if last != 'Z' && last != '0' && last != '9' &&
+		!strings.ContainsAny(line[idx-6:idx], "+-Z") {
+		return line
+	}
+	return line[idx+1:]
 }
 
 func formatDuration(d time.Duration) string {
