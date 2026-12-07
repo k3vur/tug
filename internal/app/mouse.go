@@ -1,6 +1,6 @@
 package app
 
-import tea "github.com/charmbracelet/bubbletea"
+import tea "charm.land/bubbletea/v2"
 
 // handleMouse routes mouse input: on the main list, left press activates a
 // row/card exactly like Enter and the wheel moves like Up/Down; on logs,
@@ -14,47 +14,59 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		m.width < emergencyMinWidth || m.height < emergencyMinHeight {
 		return m, nil
 	}
-	if msg.Action != tea.MouseActionPress {
+
+	mouse := msg.Mouse()
+	_, click := msg.(tea.MouseClickMsg)
+	_, wheel := msg.(tea.MouseWheelMsg)
+	if !click && !wheel {
 		return m, nil
 	}
 
 	switch m.screen {
 	case ScreenMain:
-		switch msg.Button {
-		case tea.MouseButtonLeft:
-			if idx, ok := m.containerIndexAt(msg.X, msg.Y); ok {
+		if click && mouse.Button == tea.MouseLeft {
+			if idx, ok := m.containerIndexAt(mouse.X, mouse.Y); ok {
 				m.cursor = idx
-				return m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+				return m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 			}
-		case tea.MouseButtonWheelUp:
-			return m.handleKey(tea.KeyMsg{Type: tea.KeyUp})
-		case tea.MouseButtonWheelDown:
-			return m.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+			return m, nil
+		}
+		if wheel {
+			switch mouse.Button {
+			case tea.MouseWheelUp:
+				return m.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
+			case tea.MouseWheelDown:
+				return m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+			}
 		}
 	case ScreenLogs:
-		switch msg.Button {
-		case tea.MouseButtonWheelLeft:
-			return m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
-		case tea.MouseButtonWheelRight:
-			return m.handleKey(tea.KeyMsg{Type: tea.KeyRight})
-		case tea.MouseButtonWheelUp:
-			// Shifted wheel pans horizontally; check before vertical routing
-			if msg.Shift {
-				return m.handleKey(tea.KeyMsg{Type: tea.KeyLeft})
+		if wheel {
+			switch mouse.Button {
+			case tea.MouseWheelLeft:
+				return m.handleKey(tea.KeyPressMsg{Code: tea.KeyLeft})
+			case tea.MouseWheelRight:
+				return m.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
+			case tea.MouseWheelUp:
+				// Shifted wheel pans horizontally; check before vertical routing
+				if mouse.Mod.Contains(tea.ModShift) {
+					return m.handleKey(tea.KeyPressMsg{Code: tea.KeyLeft})
+				}
+				return m.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
+			case tea.MouseWheelDown:
+				if mouse.Mod.Contains(tea.ModShift) {
+					return m.handleKey(tea.KeyPressMsg{Code: tea.KeyRight})
+				}
+				return m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 			}
-			return m.handleKey(tea.KeyMsg{Type: tea.KeyUp})
-		case tea.MouseButtonWheelDown:
-			if msg.Shift {
-				return m.handleKey(tea.KeyMsg{Type: tea.KeyRight})
-			}
-			return m.handleKey(tea.KeyMsg{Type: tea.KeyDown})
 		}
 	case ScreenInspect, ScreenHelp:
-		switch msg.Button {
-		case tea.MouseButtonWheelUp:
-			return m.handleKey(tea.KeyMsg{Type: tea.KeyUp})
-		case tea.MouseButtonWheelDown:
-			return m.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+		if wheel {
+			switch mouse.Button {
+			case tea.MouseWheelUp:
+				return m.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
+			case tea.MouseWheelDown:
+				return m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+			}
 		}
 	}
 

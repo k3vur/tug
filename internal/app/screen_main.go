@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/k3vur/tug/internal/docker"
 	"github.com/k3vur/tug/internal/ui"
 )

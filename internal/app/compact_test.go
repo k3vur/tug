@@ -5,10 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/k3vur/tug/internal/docker"
-	"github.com/muesli/termenv"
 )
 
 // compactModel builds a connected model with a small container list.
@@ -42,7 +41,7 @@ func assertLinesFit(t *testing.T, view string, width int) {
 
 func TestCompactViewShowsCards(t *testing.T) {
 	m := compactModel(40, 12)
-	view := m.View()
+	view := m.render()
 
 	if strings.Contains(view, "too small") {
 		t.Fatalf("40x12 should render the list, got: %q", view)
@@ -63,7 +62,7 @@ func TestCompactViewShowsCards(t *testing.T) {
 
 func TestCompactMinimumSize24x4(t *testing.T) {
 	m := compactModel(24, 4)
-	view := m.View()
+	view := m.render()
 
 	lines := strings.Split(view, "\n")
 	if len(lines) != 4 {
@@ -83,7 +82,7 @@ func TestCompactMinimumSize24x4(t *testing.T) {
 }
 
 func TestCompactBreakpoint59vs60(t *testing.T) {
-	card := compactModel(59, 12).View()
+	card := compactModel(59, 12).render()
 	if strings.Contains(card, "STATUS") || strings.Contains(card, "IMAGE") {
 		t.Errorf("width 59 should use cards, got:\n%s", card)
 	}
@@ -91,7 +90,7 @@ func TestCompactBreakpoint59vs60(t *testing.T) {
 		t.Errorf("width 59 should show container names, got:\n%s", card)
 	}
 
-	table := compactModel(60, 12).View()
+	table := compactModel(60, 12).render()
 	for _, want := range []string{"NAME", "IMAGE", "STATUS"} {
 		if !strings.Contains(table, want) {
 			t.Errorf("width 60 should keep the table header %q, got:\n%s", want, table)
@@ -108,7 +107,7 @@ func TestViewsNeverExceedWidth(t *testing.T) {
 			m.notification = strings.Repeat("long notification ", 6)
 			m.notificationLvl = "error"
 
-			assertLinesFit(t, m.View(), w)
+			assertLinesFit(t, m.render(), w)
 
 			// Logs. Wide mode leaves long lines to the terminal (unchanged
 			// behaviour), so only compact widths must clip.
@@ -117,7 +116,7 @@ func TestViewsNeverExceedWidth(t *testing.T) {
 			m.logLines = []string{strings.Repeat("wide log line ", 20), "ERROR boom"}
 			m.logVerticalOffsetReset()
 			if w < compactWidth {
-				assertLinesFit(t, m.View(), w)
+				assertLinesFit(t, m.render(), w)
 			}
 
 			// Inspect
@@ -136,35 +135,35 @@ func TestViewsNeverExceedWidth(t *testing.T) {
 				Ports:    []InspectPort{{ContainerPort: "8080/tcp", HostBinding: "0.0.0.0:8080"}},
 				Networks: []InspectNetwork{{Name: "bridge", IP: "172.17.0.2", Gateway: "172.17.0.1"}},
 			}
-			assertLinesFit(t, m.View(), w)
+			assertLinesFit(t, m.render(), w)
 
 			// Help
 			m.screen = ScreenHelp
 			m.helpOffset = 0
-			assertLinesFit(t, m.View(), w)
+			assertLinesFit(t, m.render(), w)
 
 			// Disconnected and permission denied
 			m.connected = false
 			m.connErr = fmt.Errorf("dial unix /var/run/docker.sock: permission denied for a very long reason")
 			m.permissionDenied = false
-			assertLinesFit(t, m.View(), w)
+			assertLinesFit(t, m.render(), w)
 			m.permissionDenied = true
-			assertLinesFit(t, m.View(), w)
+			assertLinesFit(t, m.render(), w)
 
 			// Emergency floor message
 			m.width, m.height = 20, 3
-			assertLinesFit(t, m.View(), 20)
+			assertLinesFit(t, m.render(), 20)
 			m.width, m.height = w, 12
 			m.connected = true
 
 			// Confirmation dialog
 			m.confirm = &ConfirmAction{Action: "delete", ContainerID: "aaa111", Name: strings.Repeat("long-name-", 5)}
-			assertLinesFit(t, m.View(), w)
+			assertLinesFit(t, m.render(), w)
 			m.confirm = nil
 
 			// Shell error dialog
 			m.shellErr = &ShellErrInfo{ContainerName: "distroless-app", Err: fmt.Errorf("exec: %s not found", strings.Repeat("/x", 40))}
-			assertLinesFit(t, m.View(), w)
+			assertLinesFit(t, m.render(), w)
 		})
 	}
 }
@@ -177,7 +176,7 @@ func TestCompactUTF8Truncation(t *testing.T) {
 	m.applyFilter()
 	m.sortContainers()
 
-	view := m.View()
+	view := m.render()
 	assertLinesFit(t, view, 24)
 	if !utf8Valid(view) {
 		t.Errorf("compact view produced invalid UTF-8: %q", view)
@@ -195,7 +194,7 @@ func TestCompactCardVisibilityAndPaging(t *testing.T) {
 	}
 
 	m.cursor = 2
-	view := m.View()
+	view := m.render()
 	for _, want := range []string{"web-server", "postgres-db", "worker"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("selected card should be visible, missing %q in:\n%s", want, view)
@@ -252,7 +251,7 @@ func TestCompactEmptyAndRunningOnly(t *testing.T) {
 	m.showStopped = true
 	m.applyFilter()
 
-	view := m.View()
+	view := m.render()
 	if !strings.Contains(view, "No containers found") {
 		t.Errorf("empty state missing, got:\n%s", view)
 	}
@@ -261,7 +260,7 @@ func TestCompactEmptyAndRunningOnly(t *testing.T) {
 	m.showStopped = false
 	m.containers = compactModel(40, 10).containers
 	m.applyFilter()
-	view = m.View()
+	view = m.render()
 	if !strings.Contains(view, "[RUNNING]") {
 		t.Errorf("running-only indicator missing, got:\n%s", view)
 	}
@@ -275,7 +274,7 @@ func TestCompactPendingAndStoppedStates(t *testing.T) {
 	m := compactModel(40, 10)
 	m.pendingActions["aaa111"] = "restarting"
 	m.sortContainers()
-	view := m.View()
+	view := m.render()
 	if !strings.Contains(view, "restarting") {
 		t.Errorf("pending action should replace state, got:\n%s", view)
 	}
@@ -288,7 +287,7 @@ func TestCompactPendingAndStoppedStates(t *testing.T) {
 func TestCompactShowIDSwapsImage(t *testing.T) {
 	m := compactModel(40, 10)
 	m.showID = true
-	view := m.View()
+	view := m.render()
 	if !strings.Contains(view, "aaa111") {
 		t.Errorf("showID should show the short ID, got:\n%s", view)
 	}
@@ -302,20 +301,20 @@ func TestCompactLogsClipLongLines(t *testing.T) {
 	m.screen = ScreenLogs
 	m.logContainerID = "aaa111"
 	m.logLines = []string{strings.Repeat("x", 200)}
-	view := m.View()
+	view := m.render()
 	assertLinesFit(t, view, 30)
 	// Long lines are pannable now: each window shows a full-width slice of
 	// the line, and horizontal panning reveals the hidden suffix.
 	for _, off := range []int{0, 8, 170} {
 		m.logHorizontalOffset = off
-		v := m.View()
+		v := m.render()
 		assertLinesFit(t, v, 30)
 		if !strings.Contains(v, strings.Repeat("x", 30)) {
 			t.Errorf("offset %d: expected a full-width row of x's, got:\n%s", off, v)
 		}
 	}
 	m.logHorizontalOffset = 170
-	if got := strings.TrimSpace(strings.Split(m.View(), "\n")[1]); got != strings.Repeat("x", 30) {
+	if got := strings.TrimSpace(strings.Split(m.render(), "\n")[1]); got != strings.Repeat("x", 30) {
 		t.Errorf("panned suffix should still show 30 cells of x, got %q", got)
 	}
 }
@@ -332,26 +331,26 @@ func TestCompactLogWrapNotification(t *testing.T) {
 	if !m.logWrap {
 		t.Errorf("wrap should not toggle in compact mode")
 	}
-	if !strings.Contains(m.View(), "60+ columns") {
-		t.Errorf("pressing w in compact mode should explain the limitation, got:\n%s", m.View())
+	if !strings.Contains(m.render(), "60+ columns") {
+		t.Errorf("pressing w in compact mode should explain the limitation, got:\n%s", m.render())
 	}
 }
 
 func TestCompactFooterPriority(t *testing.T) {
 	m := compactModel(40, 10)
-	if view := m.View(); !strings.Contains(view, "logs") {
+	if view := m.render(); !strings.Contains(view, "logs") {
 		t.Errorf("default compact footer should show hints, got:\n%s", view)
 	}
 
 	m.filterText = "web"
 	m.applyFilter()
-	if view := m.View(); !strings.Contains(view, "web") {
+	if view := m.render(); !strings.Contains(view, "web") {
 		t.Errorf("filter summary should win over hints, got:\n%s", view)
 	}
 
 	m.notification = "Container crashed"
 	m.notificationLvl = "error"
-	if view := m.View(); !strings.Contains(view, "Container crashed") {
+	if view := m.render(); !strings.Contains(view, "Container crashed") {
 		t.Errorf("notification should win over the filter summary, got:\n%s", view)
 	}
 }
@@ -359,11 +358,11 @@ func TestCompactFooterPriority(t *testing.T) {
 func TestHelpScrolls(t *testing.T) {
 	m := compactModel(40, 10)
 	m.screen = ScreenHelp
-	top := m.View()
+	top := m.render()
 
 	next, _ := m.Update(keyMsg("G"))
 	m = next.(Model)
-	bottom := m.View()
+	bottom := m.render()
 
 	if top == bottom {
 		t.Errorf("help should scroll on G")
@@ -385,7 +384,7 @@ func TestInspectWrapsNarrowContent(t *testing.T) {
 			{Key: "TOKEN", Value: strings.Repeat("secret", 20), Sensitive: true},
 		},
 	}
-	view := m.View()
+	view := m.render()
 	assertLinesFit(t, view, 32)
 	if strings.Contains(view, "secret") {
 		t.Errorf("secret should stay masked, got:\n%s", view)
@@ -396,12 +395,12 @@ func TestInspectWrapsNarrowContent(t *testing.T) {
 	if !m.inspectShowSecret {
 		t.Errorf("ctrl+s should toggle secret visibility")
 	}
-	assertLinesFit(t, m.View(), 32)
+	assertLinesFit(t, m.render(), 32)
 }
 
 func TestTooSmallNeverBlank(t *testing.T) {
 	m := compactModel(12, 2)
-	view := m.View()
+	view := m.render()
 	if strings.TrimSpace(view) == "" {
 		t.Fatalf("emergency message should never be blank")
 	}
@@ -410,7 +409,7 @@ func TestTooSmallNeverBlank(t *testing.T) {
 
 func TestWideTableUnchangedAtDesktopWidth(t *testing.T) {
 	m := compactModel(120, 30)
-	view := m.View()
+	view := m.render()
 	for _, want := range []string{"NAME", "IMAGE", "STATUS", "UPTIME", "CPU", "MEM", "PORTS"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("desktop view should contain %q, got:\n%s", want, view)
@@ -429,18 +428,18 @@ func utf8Valid(s string) bool {
 	return len(strings.ToValidUTF8(s, "")) == len(s)
 }
 
-func keyMsg(s string) tea.KeyMsg {
+func keyMsg(s string) tea.KeyPressMsg {
 	if len(s) == 1 {
-		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+		return tea.KeyPressMsg{Code: []rune(s)[0], Text: s}
 	}
-	types := map[string]tea.KeyType{
-		"ctrl+d": tea.KeyCtrlD,
-		"ctrl+s": tea.KeyCtrlS,
-		"ctrl+u": tea.KeyCtrlU,
-		"esc":    tea.KeyEsc,
-		"enter":  tea.KeyEnter,
+	keys := map[string]tea.KeyPressMsg{
+		"ctrl+d": {Code: 'd', Mod: tea.ModCtrl},
+		"ctrl+s": {Code: 's', Mod: tea.ModCtrl},
+		"ctrl+u": {Code: 'u', Mod: tea.ModCtrl},
+		"esc":    {Code: tea.KeyEsc},
+		"enter":  {Code: tea.KeyEnter},
 	}
-	return tea.KeyMsg{Type: types[s]}
+	return keys[s]
 }
 
 func teaWindowSize(w, h int) tea.WindowSizeMsg {
@@ -462,12 +461,8 @@ func TestCompactFixtureOrder(t *testing.T) {
 // TestSelectedCardHasContinuousBackground guards against nesting the row style
 // around already-styled cells: an inner reset would end the highlight mid-line.
 func TestSelectedCardHasContinuousBackground(t *testing.T) {
-	saved := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(saved)
-
 	m := compactModel(59, 12)
-	lines := strings.Split(m.View(), "\n")
+	lines := strings.Split(m.render(), "\n")
 	// Header, then the cursor sits on the first card.
 	for _, line := range lines[1:3] {
 		background := false

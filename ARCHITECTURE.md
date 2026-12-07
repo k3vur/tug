@@ -16,11 +16,11 @@
 
 | Role              | Package                                              | Version   |
 |-------------------|------------------------------------------------------|-----------|
-| TUI framework     | `github.com/charmbracelet/bubbletea`                 | v1.3.x    |
-| UI components     | `github.com/charmbracelet/bubbles`                   | v1.0.x    |
-| Styling           | `github.com/charmbracelet/lipgloss`                  | v1.1.x    |
-| Docker SDK client | `github.com/moby/moby/client`                        | v0.2.x    |
-| Docker API types  | `github.com/moby/moby/api`                           | v1.53.x   |
+| TUI framework     | `charm.land/bubbletea/v2`                            | v2.2.x    |
+| UI components     | `charm.land/bubbles/v2`                              | v2.2.x    |
+| Styling           | `charm.land/lipgloss/v2`                             | v2.1.x    |
+| Docker SDK client | `github.com/moby/moby/client`                        | v0.6.x    |
+| Docker API types  | `github.com/moby/moby/api`                           | v1.57.x   |
 
 **Not used** (listed in original architecture doc but not adopted): `spf13/viper` (config), `charmbracelet/log` (logging), `goreleaser` (release tooling). Configuration, theming, and release automation are not yet implemented.
 

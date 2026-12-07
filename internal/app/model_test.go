@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/k3vur/tug/internal/docker"
 )
 
@@ -943,12 +943,12 @@ func TestScrollToSearchMatch(t *testing.T) {
 func TestMatchKey(t *testing.T) {
 	binding := DefaultKeyMap().Quit
 	// The quit key is "q"
-	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}}
+	msg := tea.KeyPressMsg{Code: 'q', Text: "q"}
 	if !matchKey(msg, binding) {
 		t.Errorf("matchKey should match 'q' to Quit binding")
 	}
 
-	msg2 := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}}
+	msg2 := tea.KeyPressMsg{Code: 'z', Text: "z"}
 	if matchKey(msg2, binding) {
 		t.Errorf("matchKey should not match 'z' to Quit binding")
 	}
@@ -1244,7 +1244,7 @@ func TestHandleShellErrKey_Dismiss(t *testing.T) {
 	}
 
 	// Enter dismisses
-	msg := tea.KeyMsg{Type: tea.KeyEnter}
+	msg := tea.KeyPressMsg{Code: tea.KeyEnter}
 	m2, _ := m.handleShellErrKey(msg)
 	m3 := m2.(Model)
 	if m3.shellErr != nil {
@@ -1253,7 +1253,7 @@ func TestHandleShellErrKey_Dismiss(t *testing.T) {
 
 	// Reset and test Esc
 	m.shellErr = &ShellErrInfo{ContainerName: "test"}
-	msg2 := tea.KeyMsg{Type: tea.KeyEscape}
+	msg2 := tea.KeyPressMsg{Code: tea.KeyEsc}
 	m4, _ := m.handleShellErrKey(msg2)
 	m5 := m4.(Model)
 	if m5.shellErr != nil {
@@ -1267,7 +1267,7 @@ func TestHandleShellErrKey_OtherKeyIgnored(t *testing.T) {
 			ContainerName: "test-container",
 		},
 	}
-	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}}
+	msg := tea.KeyPressMsg{Code: 'z', Text: "z"}
 	m2, _ := m.handleShellErrKey(msg)
 	m3 := m2.(Model)
 	if m3.shellErr == nil {
@@ -1538,7 +1538,7 @@ func TestViewPermissionDenied_ContainsExpectedText(t *testing.T) {
 		keys:             DefaultKeyMap(),
 	}
 
-	view := m.View()
+	view := m.render()
 	if !strings.Contains(view, "Permission denied") {
 		t.Errorf("viewPermissionDenied should contain 'Permission denied'")
 	}
@@ -1741,7 +1741,7 @@ func TestHandleKey_ShellErrInterceptsAllKeys(t *testing.T) {
 	}
 
 	// Pressing 'q' (which is normally quit) should NOT quit when shellErr is shown
-	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}}
+	msg := tea.KeyPressMsg{Code: 'q', Text: "q"}
 	m2, cmd := m.handleKey(msg)
 	m3 := m2.(Model)
 	// Should still have shellErr (not dismissed by 'q')
@@ -2191,5 +2191,38 @@ func TestIsContainerAlive(t *testing.T) {
 				t.Errorf("isContainerAlive(%q) = %v, want %v", tt.state, got, tt.want)
 			}
 		})
+	}
+}
+
+// --- v2 message plumbing ---
+
+func TestViewDeclaresTerminalFeatures(t *testing.T) {
+	v := compactModel(80, 24).View()
+	if !v.AltScreen {
+		t.Errorf("View should keep the alternate screen enabled")
+	}
+	if v.MouseMode != tea.MouseModeCellMotion {
+		t.Errorf("View mouse mode = %v, want cell motion", v.MouseMode)
+	}
+}
+
+func TestPasteGoesToFocusedInput(t *testing.T) {
+	m := compactModel(80, 24)
+
+	m.filtering = true
+	m.filterInput.Focus()
+	next, _ := m.Update(tea.PasteMsg{Content: "web"})
+	got := next.(Model)
+	if got.filterText != "web" {
+		t.Errorf("filter paste: filterText = %q, want %q", got.filterText, "web")
+	}
+
+	m.filtering = false
+	m.commandMode = true
+	m.commandInput.Focus()
+	next, _ = m.Update(tea.PasteMsg{Content: "quit"})
+	got = next.(Model)
+	if got.commandInput.Value() != "quit" {
+		t.Errorf("command paste: value = %q, want %q", got.commandInput.Value(), "quit")
 	}
 }

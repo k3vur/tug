@@ -4,12 +4,17 @@ import (
 	"fmt"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/k3vur/tug/internal/docker"
 )
 
 func mousePress(x, y int, button tea.MouseButton) tea.MouseMsg {
-	return tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionPress, Button: button}
+	switch button {
+	case tea.MouseWheelUp, tea.MouseWheelDown, tea.MouseWheelLeft, tea.MouseWheelRight:
+		return tea.MouseWheelMsg{X: x, Y: y, Button: button}
+	default:
+		return tea.MouseClickMsg{X: x, Y: y, Button: button}
+	}
 }
 
 func applyMouse(t *testing.T, m Model, msg tea.MouseMsg) (Model, tea.Cmd) {
@@ -82,7 +87,7 @@ func TestMouseWideActivation(t *testing.T) {
 	// width 100, height 12: rows start at y=3, tableHeight = 8.
 	m := compactModel(100, 12)
 	// sorted by name: postgres-db, web-server, worker
-	got, cmd := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonLeft))
+	got, cmd := applyMouse(t, m, mousePress(2, 5, tea.MouseLeft))
 
 	assertInspect(t, got, "ccc333", 2)
 	if cmd == nil {
@@ -93,7 +98,7 @@ func TestMouseWideActivation(t *testing.T) {
 func TestMouseWideActivationFirstRow(t *testing.T) {
 	m := compactModel(100, 12)
 	m.cursor = 2
-	got, cmd := applyMouse(t, m, mousePress(2, 3, tea.MouseButtonLeft))
+	got, cmd := applyMouse(t, m, mousePress(2, 3, tea.MouseLeft))
 
 	assertInspect(t, got, "bbb222", 0)
 	if cmd == nil {
@@ -106,7 +111,7 @@ func TestMouseCompactActivation(t *testing.T) {
 	for _, y := range []int{3, 4} {
 		t.Run(fmt.Sprintf("y=%d", y), func(t *testing.T) {
 			m := compactModel(40, 12)
-			got, cmd := applyMouse(t, m, mousePress(2, y, tea.MouseButtonLeft))
+			got, cmd := applyMouse(t, m, mousePress(2, y, tea.MouseLeft))
 
 			// sorted by name: postgres-db, web-server, worker
 			assertInspect(t, got, "aaa111", 1)
@@ -125,7 +130,7 @@ func TestMouseWideScrolledList(t *testing.T) {
 		t.Fatalf("listStartIndex = %d, want 2", start)
 	}
 
-	got, cmd := applyMouse(t, m, mousePress(2, 3, tea.MouseButtonLeft))
+	got, cmd := applyMouse(t, m, mousePress(2, 3, tea.MouseLeft))
 	assertInspect(t, got, "id02", start)
 	if cmd == nil {
 		t.Fatalf("inspect fetch command is nil")
@@ -141,7 +146,7 @@ func TestMouseCompactScrolledList(t *testing.T) {
 	}
 
 	for y, want := range map[int]int{1: 2, 2: 2, 9: 6, 10: 6} {
-		got, cmd := applyMouse(t, m, mousePress(2, y, tea.MouseButtonLeft))
+		got, cmd := applyMouse(t, m, mousePress(2, y, tea.MouseLeft))
 		assertInspect(t, got, fmt.Sprintf("id%02d", want), want)
 		if cmd == nil {
 			t.Fatalf("y=%d: inspect fetch command is nil", y)
@@ -158,7 +163,7 @@ func TestMouseUsesFilteredOrder(t *testing.T) {
 		t.Fatalf("fixture order = %q, want descending with ccc333 first", m.filtered[0].ID)
 	}
 
-	got, cmd := applyMouse(t, m, mousePress(2, 4, tea.MouseButtonLeft))
+	got, cmd := applyMouse(t, m, mousePress(2, 4, tea.MouseLeft))
 	assertInspect(t, got, "aaa111", 1)
 	if cmd == nil {
 		t.Fatalf("inspect fetch command is nil")
@@ -174,7 +179,7 @@ func TestMouseFilteredList(t *testing.T) {
 		t.Fatalf("filtered = %v, want only ccc333", m.filtered)
 	}
 
-	got, cmd := applyMouse(t, m, mousePress(2, 3, tea.MouseButtonLeft))
+	got, cmd := applyMouse(t, m, mousePress(2, 3, tea.MouseLeft))
 	assertInspect(t, got, "ccc333", 0)
 	if cmd == nil {
 		t.Fatalf("inspect fetch command is nil")
@@ -196,10 +201,10 @@ func TestMouseStatusSeparator(t *testing.T) {
 
 	// Rows: y=3 web-server, y=4 worker, y=5 separator, y=6 postgres-db.
 	before := m
-	got, cmd := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonLeft))
+	got, cmd := applyMouse(t, m, mousePress(2, 5, tea.MouseLeft))
 	assertNoActivation(t, before, got, cmd)
 
-	got, cmd = applyMouse(t, m, mousePress(2, 6, tea.MouseButtonLeft))
+	got, cmd = applyMouse(t, m, mousePress(2, 6, tea.MouseLeft))
 	assertInspect(t, got, "bbb222", 2)
 	if cmd == nil {
 		t.Fatalf("inspect fetch command is nil")
@@ -225,7 +230,7 @@ func TestMouseNoOpRegionsWide(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := compactModel(100, 12)
 			before := m
-			got, cmd := applyMouse(t, m, mousePress(tt.x, tt.y, tea.MouseButtonLeft))
+			got, cmd := applyMouse(t, m, mousePress(tt.x, tt.y, tea.MouseLeft))
 			assertNoActivation(t, before, got, cmd)
 		})
 	}
@@ -245,7 +250,7 @@ func TestMouseNoOpRegionsCompact(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := compactModel(40, 12)
 			before := m
-			got, cmd := applyMouse(t, m, mousePress(tt.x, tt.y, tea.MouseButtonLeft))
+			got, cmd := applyMouse(t, m, mousePress(tt.x, tt.y, tea.MouseLeft))
 			assertNoActivation(t, before, got, cmd)
 		})
 	}
@@ -259,7 +264,7 @@ func TestMouseNoOpEmptyList(t *testing.T) {
 			m.filtered = nil
 			m.cursor = 0
 			before := m
-			got, cmd := applyMouse(t, m, mousePress(2, 3, tea.MouseButtonLeft))
+			got, cmd := applyMouse(t, m, mousePress(2, 3, tea.MouseLeft))
 			assertNoActivation(t, before, got, cmd)
 		})
 	}
@@ -270,12 +275,12 @@ func TestMouseOtherEventsIgnored(t *testing.T) {
 		name string
 		msg  tea.MouseMsg
 	}{
-		{"release", tea.MouseMsg{X: 2, Y: 5, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft}},
-		{"motion", tea.MouseMsg{X: 2, Y: 5, Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft}},
-		{"right press", mousePress(2, 5, tea.MouseButtonRight)},
-		{"middle press", mousePress(2, 5, tea.MouseButtonMiddle)},
-		{"wheel left", mousePress(2, 5, tea.MouseButtonWheelLeft)},
-		{"wheel right", mousePress(2, 5, tea.MouseButtonWheelRight)},
+		{"release", tea.MouseReleaseMsg{X: 2, Y: 5, Button: tea.MouseLeft}},
+		{"motion", tea.MouseMotionMsg{X: 2, Y: 5, Button: tea.MouseLeft}},
+		{"right press", mousePress(2, 5, tea.MouseRight)},
+		{"middle press", mousePress(2, 5, tea.MouseMiddle)},
+		{"wheel left", mousePress(2, 5, tea.MouseWheelLeft)},
+		{"wheel right", mousePress(2, 5, tea.MouseWheelRight)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -301,7 +306,7 @@ func TestMouseHorizontalWheelOutsideLogsInert(t *testing.T) {
 			m := compactModel(100, 12)
 			m.screen = tt.screen
 			before := m
-			for _, button := range []tea.MouseButton{tea.MouseButtonWheelLeft, tea.MouseButtonWheelRight} {
+			for _, button := range []tea.MouseButton{tea.MouseWheelLeft, tea.MouseWheelRight} {
 				got, cmd := applyMouse(t, m, mousePress(2, 5, button))
 				if cmd != nil || got.screen != before.screen || got.cursor != before.cursor {
 					t.Errorf("horizontal wheel on %s screen was not inert", tt.name)
@@ -316,24 +321,22 @@ func TestMouseLogHorizontalWheel(t *testing.T) {
 		name   string
 		button tea.MouseButton
 		shift  bool
-		want   tea.KeyType
+		want   rune
 	}{
-		{"wheel left", tea.MouseButtonWheelLeft, false, tea.KeyLeft},
-		{"wheel right", tea.MouseButtonWheelRight, false, tea.KeyRight},
-		{"shift wheel up", tea.MouseButtonWheelUp, true, tea.KeyLeft},
-		{"shift wheel down", tea.MouseButtonWheelDown, true, tea.KeyRight},
+		{"wheel left", tea.MouseWheelLeft, false, tea.KeyLeft},
+		{"wheel right", tea.MouseWheelRight, false, tea.KeyRight},
+		{"shift wheel up", tea.MouseWheelUp, true, tea.KeyLeft},
+		{"shift wheel down", tea.MouseWheelDown, true, tea.KeyRight},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := logPanModel(60)
-			event := tea.MouseMsg{
-				X: 2, Y: 5,
-				Action: tea.MouseActionPress,
-				Button: tt.button,
-				Shift:  tt.shift,
+			event := tea.MouseWheelMsg{X: 2, Y: 5, Button: tt.button}
+			if tt.shift {
+				event.Mod = tea.ModShift
 			}
 			got, _ := applyMouse(t, m, event)
-			wantModel, _ := m.handleKey(tea.KeyMsg{Type: tt.want})
+			wantModel, _ := m.handleKey(tea.KeyPressMsg{Code: tt.want})
 			wantM := wantModel.(Model)
 			if got.logHorizontalOffset != wantM.logHorizontalOffset {
 				t.Errorf("wheel offset = %d, key offset = %d",
@@ -345,7 +348,7 @@ func TestMouseLogHorizontalWheel(t *testing.T) {
 	t.Run("unshifted vertical stays vertical", func(t *testing.T) {
 		m := logPanModel(60)
 		before := m
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelDown))
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelDown))
 		if got.logHorizontalOffset != before.logHorizontalOffset {
 			t.Errorf("unshifted wheel down changed horizontal offset")
 		}
@@ -356,10 +359,10 @@ func TestMouseLogHorizontalWheel(t *testing.T) {
 
 	t.Run("no event changes both axes", func(t *testing.T) {
 		for _, event := range []tea.MouseMsg{
-			mousePress(2, 5, tea.MouseButtonWheelLeft),
-			mousePress(2, 5, tea.MouseButtonWheelRight),
-			{X: 2, Y: 5, Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp, Shift: true},
-			{X: 2, Y: 5, Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, Shift: true},
+			mousePress(2, 5, tea.MouseWheelLeft),
+			mousePress(2, 5, tea.MouseWheelRight),
+			tea.MouseWheelMsg{X: 2, Y: 5, Button: tea.MouseWheelUp, Mod: tea.ModShift},
+			tea.MouseWheelMsg{X: 2, Y: 5, Button: tea.MouseWheelDown, Mod: tea.ModShift},
 		} {
 			m := logPanModel(60)
 			got, _ := applyMouse(t, m, event)
@@ -375,11 +378,11 @@ func TestMouseWheelNavigation(t *testing.T) {
 	t.Run("wide middle", func(t *testing.T) {
 		m := compactModel(100, 12)
 		m.cursor = 1
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelDown))
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelDown))
 		if got.cursor != 2 || got.screen != ScreenMain {
 			t.Fatalf("wheel down: cursor=%d screen=%v, want 2/Main", got.cursor, got.screen)
 		}
-		got, _ = applyMouse(t, got, mousePress(2, 5, tea.MouseButtonWheelUp))
+		got, _ = applyMouse(t, got, mousePress(2, 5, tea.MouseWheelUp))
 		if got.cursor != 1 {
 			t.Fatalf("wheel up: cursor=%d, want 1", got.cursor)
 		}
@@ -387,13 +390,13 @@ func TestMouseWheelNavigation(t *testing.T) {
 
 	t.Run("wide clamps", func(t *testing.T) {
 		m := compactModel(100, 12)
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelUp))
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelUp))
 		if got.cursor != 0 {
 			t.Fatalf("wheel up at top: cursor=%d, want 0", got.cursor)
 		}
-		got, _ = applyMouse(t, got, mousePress(2, 5, tea.MouseButtonWheelDown))
-		got, _ = applyMouse(t, got, mousePress(2, 5, tea.MouseButtonWheelDown))
-		got, _ = applyMouse(t, got, mousePress(2, 5, tea.MouseButtonWheelDown))
+		got, _ = applyMouse(t, got, mousePress(2, 5, tea.MouseWheelDown))
+		got, _ = applyMouse(t, got, mousePress(2, 5, tea.MouseWheelDown))
+		got, _ = applyMouse(t, got, mousePress(2, 5, tea.MouseWheelDown))
 		if got.cursor != 2 {
 			t.Fatalf("wheel down at bottom: cursor=%d, want 2", got.cursor)
 		}
@@ -401,12 +404,12 @@ func TestMouseWheelNavigation(t *testing.T) {
 
 	t.Run("compact per card", func(t *testing.T) {
 		m := compactModel(40, 12)
-		got, _ := applyMouse(t, m, mousePress(2, 3, tea.MouseButtonWheelDown))
+		got, _ := applyMouse(t, m, mousePress(2, 3, tea.MouseWheelDown))
 		if got.cursor != 1 || got.screen != ScreenMain {
 			t.Fatalf("compact wheel: cursor=%d screen=%v, want 1/Main", got.cursor, got.screen)
 		}
-		got, _ = applyMouse(t, got, mousePress(2, 3, tea.MouseButtonWheelDown))
-		got, _ = applyMouse(t, got, mousePress(2, 3, tea.MouseButtonWheelDown))
+		got, _ = applyMouse(t, got, mousePress(2, 3, tea.MouseWheelDown))
+		got, _ = applyMouse(t, got, mousePress(2, 3, tea.MouseWheelDown))
 		if got.cursor != 2 {
 			t.Fatalf("compact wheel clamp: cursor=%d, want 2", got.cursor)
 		}
@@ -414,8 +417,8 @@ func TestMouseWheelNavigation(t *testing.T) {
 
 	t.Run("many containers scroll", func(t *testing.T) {
 		m := manyModel(100, 12, 12)
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelDown))
-		want, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelDown))
+		want, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 		if got.cursor != want.(Model).cursor {
 			t.Fatalf("wheel cursor=%d, keyboard cursor=%d", got.cursor, want.(Model).cursor)
 		}
@@ -442,9 +445,9 @@ func TestMouseIgnoredWhenFocusOwned(t *testing.T) {
 			m := compactModel(100, 12)
 			tt.setup(&m)
 			before := m
-			got, cmd := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonLeft))
+			got, cmd := applyMouse(t, m, mousePress(2, 5, tea.MouseLeft))
 			assertNoActivation(t, before, got, cmd)
-			got, cmd = applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelDown))
+			got, cmd = applyMouse(t, m, mousePress(2, 5, tea.MouseWheelDown))
 			assertNoActivation(t, before, got, cmd)
 		})
 	}
@@ -468,7 +471,7 @@ func TestMouseNonMainScreensLeftClickInert(t *testing.T) {
 				tt.state(&m)
 			}
 			before := m
-			got, cmd := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonLeft))
+			got, cmd := applyMouse(t, m, mousePress(2, 5, tea.MouseLeft))
 			if cmd != nil || got.screen != before.screen || got.cursor != before.cursor {
 				t.Errorf("left click on %s screen was not inert", tt.name)
 			}
@@ -493,8 +496,8 @@ func TestMouseLogWheel(t *testing.T) {
 		if !m.logFollow {
 			t.Fatalf("fixture must start in follow mode")
 		}
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelUp))
-		want, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyUp})
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelUp))
+		want, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
 		wm := want.(Model)
 		if got.logOffset != wm.logOffset {
 			t.Errorf("wheel logOffset = %d, key = %d", got.logOffset, wm.logOffset)
@@ -508,7 +511,7 @@ func TestMouseLogWheel(t *testing.T) {
 		m := logScreenModel()
 		m.logFollow = false
 		m.logOffset = 0
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelUp))
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelUp))
 		if got.logOffset != 0 {
 			t.Errorf("wheel up at top: logOffset = %d, want 0", got.logOffset)
 		}
@@ -519,7 +522,7 @@ func TestMouseLogWheel(t *testing.T) {
 		m.logFollow = false
 		maxOff := len(m.logLines) - m.logViewHeight()
 		m.logOffset = maxOff
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelDown))
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelDown))
 		if got.logOffset != maxOff {
 			t.Errorf("wheel down at bottom: logOffset = %d, want %d", got.logOffset, maxOff)
 		}
@@ -527,7 +530,7 @@ func TestMouseLogWheel(t *testing.T) {
 
 	t.Run("down from follow", func(t *testing.T) {
 		m := logScreenModel()
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelDown))
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelDown))
 		if got.logOffset != m.logOffset || got.logFollow != false {
 			t.Errorf("wheel down changed state: offset %d->%d follow %v->%v",
 				m.logOffset, got.logOffset, m.logFollow, got.logFollow)
@@ -545,7 +548,7 @@ func inspectScreenModel() Model {
 func TestMouseInspectWheel(t *testing.T) {
 	t.Run("down", func(t *testing.T) {
 		m := inspectScreenModel()
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelDown))
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelDown))
 		if got.inspectOffset != 1 {
 			t.Errorf("wheel down: inspectOffset = %d, want 1", got.inspectOffset)
 		}
@@ -556,7 +559,7 @@ func TestMouseInspectWheel(t *testing.T) {
 
 	t.Run("top clamp", func(t *testing.T) {
 		m := inspectScreenModel()
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelUp))
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelUp))
 		if got.inspectOffset != 0 {
 			t.Errorf("wheel up at top: inspectOffset = %d, want 0", got.inspectOffset)
 		}
@@ -565,8 +568,8 @@ func TestMouseInspectWheel(t *testing.T) {
 	t.Run("matches key at cap", func(t *testing.T) {
 		m := inspectScreenModel()
 		m.inspectOffset = maxInspectOffset
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelDown))
-		want, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelDown))
+		want, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 		if got.inspectOffset != want.(Model).inspectOffset {
 			t.Errorf("wheel inspectOffset = %d, key = %d", got.inspectOffset, want.(Model).inspectOffset)
 		}
@@ -577,7 +580,7 @@ func TestMouseHelpWheel(t *testing.T) {
 	t.Run("down", func(t *testing.T) {
 		m := compactModel(100, 12)
 		m.screen = ScreenHelp
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelDown))
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelDown))
 		if got.helpOffset != 1 {
 			t.Errorf("wheel down: helpOffset = %d, want 1", got.helpOffset)
 		}
@@ -589,7 +592,7 @@ func TestMouseHelpWheel(t *testing.T) {
 	t.Run("top clamp", func(t *testing.T) {
 		m := compactModel(100, 12)
 		m.screen = ScreenHelp
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelUp))
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelUp))
 		if got.helpOffset != 0 {
 			t.Errorf("wheel up at top: helpOffset = %d, want 0", got.helpOffset)
 		}
@@ -599,8 +602,8 @@ func TestMouseHelpWheel(t *testing.T) {
 		m := compactModel(100, 12)
 		m.screen = ScreenHelp
 		m.helpOffset = 3
-		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelDown))
-		want, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+		got, _ := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelDown))
+		want, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 		if got.helpOffset != want.(Model).helpOffset {
 			t.Errorf("wheel helpOffset = %d, key = %d", got.helpOffset, want.(Model).helpOffset)
 		}
@@ -611,7 +614,7 @@ func TestMouseLogSearchBlocksWheel(t *testing.T) {
 	m := logScreenModel()
 	m.logSearching = true
 	before := m
-	got, cmd := applyMouse(t, m, mousePress(2, 5, tea.MouseButtonWheelUp))
+	got, cmd := applyMouse(t, m, mousePress(2, 5, tea.MouseWheelUp))
 	if cmd != nil || got.logOffset != before.logOffset || got.logFollow != before.logFollow {
 		t.Errorf("log search input did not swallow wheel event")
 	}

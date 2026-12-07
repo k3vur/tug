@@ -4,7 +4,7 @@ package ui
 import (
 	"os"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // NoColor indicates whether color output is disabled.

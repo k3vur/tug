@@ -323,8 +323,8 @@ make check
 
 | Package | Role | Version |
 |---------|------|---------|
-| `github.com/charmbracelet/bubbletea` | TUI framework (MVU) | v1.3.10 |
-| `github.com/charmbracelet/lipgloss` | Terminal styling | v1.1.0 |
-| `github.com/charmbracelet/bubbles` | TUI components (textinput, key) | v1.0.0 |
-| `github.com/moby/moby/client` | Docker SDK client | v0.2.2 |
-| `github.com/moby/moby/api` | Docker API types | v1.53.0 |
+| `charm.land/bubbletea/v2` | TUI framework (MVU) | v2.2.0 |
+| `charm.land/lipgloss/v2` | Terminal styling | v2.1.1 |
+| `charm.land/bubbles/v2` | TUI components (textinput, key) | v2.2.2 |
+| `github.com/moby/moby/client` | Docker SDK client | v0.6.3 |
+| `github.com/moby/moby/api` | Docker API types | v1.57.0 |

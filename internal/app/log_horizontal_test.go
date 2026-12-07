@@ -5,8 +5,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // logPanModel builds a logs-screen model with one long plain line.
@@ -26,7 +26,7 @@ func logPanModel(width int) Model {
 }
 
 func pressKey(m Model, key string) Model {
-	next, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+	next, _ := m.handleKey(tea.KeyPressMsg{Code: []rune(key)[0], Text: key})
 	return next.(Model)
 }
 
@@ -34,7 +34,7 @@ func TestLogHorizontalKeyboardEquivalence(t *testing.T) {
 	for _, key := range []string{"h", "l"} {
 		t.Run(key, func(t *testing.T) {
 			m := logPanModel(60)
-			arrow := tea.KeyMsg{Type: map[string]tea.KeyType{"h": tea.KeyLeft, "l": tea.KeyRight}[key]}
+			arrow := tea.KeyPressMsg{Code: map[string]rune{"h": tea.KeyLeft, "l": tea.KeyRight}[key]}
 			arrowModel, _ := m.handleKey(arrow)
 			arrowM := arrowModel.(Model)
 
@@ -218,7 +218,7 @@ func TestLogHorizontalRenderingRevealsSuffix(t *testing.T) {
 		for i := 0; i < 100; i++ {
 			m = pressKey(m, "l")
 		}
-		view := m.View()
+		view := m.render()
 		if !strings.Contains(view, suffix) {
 			t.Errorf("panned compact view should reveal suffix %q, got:\n%s", suffix, view)
 		}
@@ -234,7 +234,7 @@ func TestLogHorizontalRenderingRevealsSuffix(t *testing.T) {
 		for i := 0; i < 100; i++ {
 			m = pressKey(m, "l")
 		}
-		view := m.View()
+		view := m.render()
 		if !strings.Contains(view, suffix) {
 			t.Errorf("panned wide-unwrapped view should reveal suffix %q, got:\n%s", suffix, view)
 		}
@@ -255,7 +255,7 @@ func TestLogHorizontalRenderingModes(t *testing.T) {
 		// Pan far enough that the timestamped prefix is gone
 		maxOff := m.logHorizontalMax()
 		m.logHorizontalOffset = maxOff
-		view := m.View()
+		view := m.render()
 		assertLinesFit(t, view, 40)
 		if strings.Contains(view, "2026-12-07") {
 			t.Errorf("panned past timestamp should not show it, got:\n%s", view)
@@ -271,7 +271,7 @@ func TestLogHorizontalRenderingModes(t *testing.T) {
 		m.logLines = []string{strings.Repeat("hay", 30) + " needle"}
 		m.logSearchMatches = []int{0}
 		m.logHorizontalOffset = m.logHorizontalMax()
-		view := m.View()
+		view := m.render()
 		assertLinesFit(t, view, 40)
 		if !strings.Contains(view, "needle") {
 			t.Errorf("search match hidden beyond offset should not appear after pan, got:\n%s", view)
@@ -281,13 +281,13 @@ func TestLogHorizontalRenderingModes(t *testing.T) {
 
 func TestLogHorizontalIndicatorAndFooter(t *testing.T) {
 	m := logPanModel(80)
-	view := m.View()
+	view := m.render()
 	if strings.Contains(view, "x:") {
 		t.Errorf("pan indicator must be hidden at offset zero, got:\n%s", view)
 	}
 
 	m = pressKey(m, "l")
-	view = m.View()
+	view = m.render()
 	if !strings.Contains(view, "x:8") {
 		t.Errorf("panned view should show x:8 indicator, got:\n%s", view)
 	}

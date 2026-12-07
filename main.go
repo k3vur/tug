@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/k3vur/tug/internal/app"
 	"github.com/k3vur/tug/internal/docker"
 	"github.com/k3vur/tug/internal/ui"
@@ -39,10 +39,7 @@ func run() error {
 	defer func() { _ = client.Close() }()
 
 	model := app.NewModel(client)
-	p := tea.NewProgram(model,
-		tea.WithAltScreen(),
-		tea.WithMouseCellMotion(),
-	)
+	p := tea.NewProgram(model)
 
 	_, err = p.Run()
 	return err

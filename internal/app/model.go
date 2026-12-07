@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/key"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 	"github.com/k3vur/tug/internal/docker"
 	"github.com/k3vur/tug/internal/ui"
 )
@@ -150,23 +150,9 @@ type Model struct {
 
 // NewModel creates a new application model.
 func NewModel(client *docker.Client) Model {
-	ti := textinput.New()
-	ti.Prompt = "/"
-	ti.PromptStyle = ui.FilterPromptStyle
-	ti.TextStyle = ui.FilterInputStyle
-	ti.CharLimit = 100
-
-	si := textinput.New()
-	si.Prompt = "/"
-	si.PromptStyle = ui.FilterPromptStyle
-	si.TextStyle = ui.FilterInputStyle
-	si.CharLimit = 200
-
-	ci := textinput.New()
-	ci.Prompt = ":"
-	ci.PromptStyle = ui.FilterPromptStyle
-	ci.TextStyle = ui.FilterInputStyle
-	ci.CharLimit = 200
+	ti := newInput("/", 100)
+	si := newInput("/", 200)
+	ci := newInput(":", 200)
 
 	return Model{
 		client:            client,
@@ -188,12 +174,23 @@ func NewModel(client *docker.Client) Model {
 	}
 }
 
+// newInput builds a filter/command text input with the shared prompt styles.
+func newInput(prompt string, charLimit int) textinput.Model {
+	in := textinput.New()
+	in.Prompt = prompt
+	in.CharLimit = charLimit
+	styles := textinput.DefaultDarkStyles()
+	styles.Focused.Prompt = ui.FilterPromptStyle
+	styles.Focused.Text = ui.FilterInputStyle
+	styles.Blurred.Prompt = ui.FilterPromptStyle
+	styles.Blurred.Text = ui.FilterInputStyle
+	in.SetStyles(styles)
+	return in
+}
+
 // Init initializes the model.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(
-		pingDocker(m.client),
-		tea.WindowSize(),
-	)
+	return pingDocker(m.client)
 }
 
 // Update handles all messages.
@@ -206,9 +203,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Constrain text inputs so soft keyboards and long queries cannot
 		// force the footer to overflow.
 		inputWidth := max(8, m.width-4)
-		m.filterInput.Width = inputWidth
-		m.commandInput.Width = inputWidth
-		m.logSearchInput.Width = inputWidth
+		m.filterInput.SetWidth(inputWidth)
+		m.commandInput.SetWidth(inputWidth)
+		m.logSearchInput.SetWidth(inputWidth)
 		return m, nil
 
 	case ConnOKMsg:
@@ -366,8 +363,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.notification = ""
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+
+	case tea.PasteMsg:
+		return m.handlePaste(msg)
 
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
@@ -659,8 +659,34 @@ func matchKey(msg tea.KeyMsg, binding key.Binding) bool {
 	return false
 }
 
-// View renders the current screen.
-func (m Model) View() string {
+// handlePaste feeds pasted text to the focused input; v2 delivers pastes as
+// their own message instead of key presses.
+func (m Model) handlePaste(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch {
+	case m.commandMode:
+		m.commandInput, cmd = m.commandInput.Update(msg)
+	case m.filtering:
+		m.filterInput, cmd = m.filterInput.Update(msg)
+		m.filterText = m.filterInput.Value()
+		m.applyFilter()
+		m.sortContainers()
+	case m.logSearching:
+		m.logSearchInput, cmd = m.logSearchInput.Update(msg)
+	}
+	return m, cmd
+}
+
+// View renders the current screen. Terminal features are declared here in v2
+// instead of as program options.
+func (m Model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
+}
+
+func (m Model) render() string {
 	if m.width == 0 || m.height == 0 {
 		return ""
 	}
