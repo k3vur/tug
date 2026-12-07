@@ -55,7 +55,7 @@ func NewClient(host string) (*Client, error) {
 		}
 	}
 
-	api, err := dockerclient.NewClientWithOpts(opts...)
+	api, err := dockerclient.New(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("creating docker client: %w", err)
 	}
