@@ -274,7 +274,6 @@ ID column toggled separately with `i`.
 | Feature | Priority | Notes |
 |---------|----------|-------|
 | Config file | Low | `~/.config/tug/config.yaml` for keybindings, refresh intervals, etc. |
-| Mouse click on rows | Low | Mouse wheel scrolling works via Bubble Tea |
 | Sort direction indicator in UX spec style | Low | Currently uses `^`/`v` which matches spec |
 | Transient notification for "container disappeared" | Low | Spec section 8.3 |
 

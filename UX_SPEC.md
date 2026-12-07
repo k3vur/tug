@@ -193,9 +193,10 @@ TUG  home-lab                       2/3
 
 All other screens (logs, inspect, help, dialogs, disconnected views) are
 clipped, wrapped, or scrolled to the terminal width. In compact mode the log
-viewer shows one logical line per row and clips long lines; `w` explains that
-wrapping needs 60+ columns. Help becomes a stacked, scrollable list (`j`/`k`,
-`g`/`G`, `Ctrl-d`/`Ctrl-u`).
+viewer shows one logical line per row and keeps long lines unwrapped, but
+they are horizontally pannable (Left/Right or `h`/`l`, 8-cell steps, also via
+mouse wheel); `w` explains that wrapping needs 60+ columns. Help becomes a
+stacked, scrollable list (`j`/`k`, `g`/`G`, `Ctrl-d`/`Ctrl-u`).
 
 ---
 
@@ -216,10 +217,22 @@ Both vim-style and arrow key navigation are supported. No configuration needed.
 
 ### 4.2 Mouse Support
 
-- **Click** on a row to select it.
-- **Scroll wheel** to move up/down in the list.
-- **Click** on footer action labels to trigger them.
-- Mouse support is **on by default** but can be disabled in config.
+- **Click** on a container row (wide layout) or either line of a card (compact
+  layout) to select **and inspect** it — the same result as pressing `Enter`.
+- **Scroll wheel** moves the selection up/down one container, like `k`/`j`.
+  It never opens inspect.
+- On the **logs**, **inspect/describe** and **help** screens, the wheel scrolls
+  exactly like the Up/Down arrow keys, including follow-mode changes and
+  offset clamping. Left clicks are inert there.
+- In **logs**, horizontal wheel events pan sideways, and Shift+vertical wheel
+  pans too (Shift+wheel-up pans left, Shift+wheel-down pans right).
+- Mouse reporting is enabled by default through `WithMouseCellMotion`.
+- Footer action labels are not clickable, and there is no config switch to
+  disable mouse input.
+- Mouse events are ignored in dialogs, input modes (filter, command, log
+  search) and disconnected views, and main-list clicks on headers, footers,
+  blank padding and the status separator. Horizontal wheel events outside the
+  log screen are inert.
 
 ---
 

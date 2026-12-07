@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -29,6 +30,7 @@ func (m Model) openLogs(c *docker.ContainerInfo) (tea.Model, tea.Cmd) {
 	m.logLines = nil
 	m.logContainerID = c.ID
 	m.logOffset = 0
+	m.logHorizontalOffset = 0
 	m.logFollow = true
 	m.screen = ScreenLogs
 
@@ -80,6 +82,67 @@ func truncateToWidth(s string, maxWidth int) string {
 	}
 	b.WriteString("…")
 	return b.String()
+}
+
+// cropToWidth returns the display cells of s starting at cell `start`, up to
+// maxWidth cells. A rune straddling the window start is included, shifting
+// the window left so no partial rune is ever shown.
+func cropToWidth(s string, start, maxWidth int) string {
+	if maxWidth <= 0 {
+		return ""
+	}
+	i := 0
+	skipped := 0
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		rw := lipgloss.Width(string(r))
+		if skipped+rw > start {
+			break // rune straddles the window start
+		}
+		skipped += rw
+		i += size
+	}
+	var b strings.Builder
+	w := 0
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		rw := lipgloss.Width(string(r))
+		if w+rw > maxWidth {
+			break
+		}
+		b.WriteRune(r)
+		w += rw
+		i += size
+	}
+	return b.String()
+}
+
+// logHorizontalMax derives the maximum useful horizontal pan offset from the
+// loaded log content (after the active timestamp transformation) and the
+// terminal width.
+func (m Model) logHorizontalMax() int {
+	widest := m.width
+	for _, line := range m.logLines {
+		if !m.logShowTimestamps {
+			line = stripTimestamp(line)
+		} else {
+			line = humanizeTimestamp(line)
+		}
+		if w := lipgloss.Width(line); w > widest {
+			widest = w
+		}
+	}
+	return max(0, widest-m.width)
+}
+
+// panHorizontal pans the log viewport by delta display cells, clamped to the
+// content-derived maximum. Only actual movement disables wrapping.
+func (m *Model) panHorizontal(delta int) {
+	next := max(0, min(m.logHorizontalOffset+delta, m.logHorizontalMax()))
+	if next != m.logHorizontalOffset {
+		m.logHorizontalOffset = next
+		m.logWrap = false
+	}
 }
 
 // padToWidth fits plain text to exactly w display cells.

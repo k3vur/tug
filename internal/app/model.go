@@ -55,6 +55,7 @@ const (
 const (
 	logRingBufferSize  = 10000 // maximum log lines kept in memory
 	logTailLines       = "500" // initial number of log lines to fetch
+	logHorizontalStep  = 8     // display cells per horizontal log pan
 	logBatchInterval   = 50 * time.Millisecond
 	logChannelBuffer   = 256
 	eventChannelBuffer = 64
@@ -94,15 +95,16 @@ type Model struct {
 	commandInput textinput.Model
 
 	// Log viewer state
-	logLines          []string
-	logContainerID    string
-	logFollow         bool
-	logWrap           bool
-	logShowTimestamps bool
-	logOffset         int
-	logCancel         context.CancelFunc
-	logCtxVal         context.Context     // context for current log stream
-	logCh             chan docker.LogLine // persistent log channel
+	logLines            []string
+	logContainerID      string
+	logFollow           bool
+	logWrap             bool
+	logShowTimestamps   bool
+	logOffset           int
+	logHorizontalOffset int
+	logCancel           context.CancelFunc
+	logCtxVal           context.Context     // context for current log stream
+	logCh               chan docker.LogLine // persistent log channel
 
 	// Inspect state
 	inspectContainer  *docker.ContainerInfo
@@ -366,6 +368,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		return m.handleKey(msg)
+
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
 	}
 
 	return m, nil

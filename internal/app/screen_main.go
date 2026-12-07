@@ -38,10 +38,7 @@ func (m Model) viewMain() string {
 	b.WriteString("\n")
 
 	tableH := m.tableHeight()
-	startIdx := 0
-	if m.cursor >= tableH {
-		startIdx = m.cursor - tableH + 1
-	}
+	startIdx := m.listStartIndex()
 
 	if len(m.filtered) == 0 {
 		var msg string
@@ -112,7 +109,7 @@ func (m Model) viewMainCompact() string {
 	b.WriteString("\n")
 
 	rows := m.tableHeight()
-	startIdx := max(0, m.cursor-m.listCapacity()+1)
+	startIdx := m.listStartIndex()
 	used := 0
 
 	if len(m.filtered) == 0 {

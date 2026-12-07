@@ -21,11 +21,11 @@
 | 2.4 | Fuzzy filtering (/, Enter, Esc) | DONE |
 | 3 | Layout (header, footer, colors) | DONE |
 | 4.1 | Vim + arrow navigation | DONE |
-| 4.2 | Mouse support (click rows, scroll) | DONE (no footer click - low priority) |
+| 4.2 | Mouse support (click = select + inspect, wheel = scroll main list/logs/inspect/help, horizontal wheel pans logs) | DONE (no footer clicks, no disable switch) |
 | 5.1 | All action keybindings | DONE |
 | 5.2 | Confirmation dialogs (stop/delete) | DONE |
 | 5.3 | Command mode (`:`) | DONE |
-| 6.1 | Log viewer (follow, wrap, search, timestamps) | DONE |
+| 6.1 | Log viewer (follow, wrap, search, timestamps, horizontal panning) | DONE |
 | 6.2 | Shell session (handoff, detection, error dialog) | DONE |
 | 6.3 | Inspect view (structured, secrets, Ctrl-s) | DONE |
 | 6.4 | Help overlay | DONE |

@@ -69,6 +69,12 @@ func (m Model) handleLogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.scrollToSearchMatch()
 		}
 		return m, nil
+	case "left", "h":
+		m.panHorizontal(-logHorizontalStep)
+		return m, nil
+	case "right", "l":
+		m.panHorizontal(logHorizontalStep)
+		return m, nil
 	case "f":
 		m.logFollow = !m.logFollow
 		if m.logFollow {
@@ -82,6 +88,10 @@ func (m Model) handleLogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, clearNotificationAfter(3 * time.Second)
 		}
 		m.logWrap = !m.logWrap
+		if m.logWrap {
+			// Re-enabling wrapping makes the pan offset meaningless
+			m.logHorizontalOffset = 0
+		}
 		return m, nil
 	case "t":
 		m.logShowTimestamps = !m.logShowTimestamps
@@ -105,6 +115,7 @@ func (m Model) handleLogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "g", "home":
 		m.logFollow = false
 		m.logOffset = 0
+		m.logHorizontalOffset = 0
 		return m, nil
 	case "ctrl+d":
 		m.logFollow = false
@@ -206,9 +217,15 @@ func (m Model) viewLogs() string {
 		scrollInfo = " " + ui.FooterDescStyle.Render(scrollInfo)
 	}
 
+	// Horizontal pan indicator
+	panInfo := ""
+	if m.logHorizontalOffset > 0 {
+		panInfo = " " + ui.FooterDescStyle.Render(fmt.Sprintf("x:%d", m.logHorizontalOffset))
+	}
+
 	headerText := "LOGS: " + name
 	headerRendered := ui.OverlayHeaderStyle.Render(headerText)
-	rightHeader := followIndicator + scrollInfo
+	rightHeader := followIndicator + scrollInfo + panInfo
 	spacing := max(0, m.width-lipgloss.Width(headerRendered)-lipgloss.Width(rightHeader)-1)
 	b.WriteString(clipToWidth(headerRendered+strings.Repeat(" ", spacing)+rightHeader, m.width))
 	b.WriteString("\n")
@@ -260,8 +277,10 @@ func (m Model) viewLogs() string {
 			} else {
 				line = humanizeTimestamp(line)
 			}
-			if (m.compact() || !m.logWrap) && lipgloss.Width(line) > m.width {
-				line = truncateToWidth(line, m.width)
+			// Compact mode and wrapping-off crop lines to the terminal width;
+			// the horizontal pan offset makes clipped suffixes reachable.
+			if m.compact() || !m.logWrap {
+				line = cropToWidth(line, m.logHorizontalOffset, m.width)
 			}
 			// Highlight search matches (takes precedence over level coloring)
 			if m.logSearchText != "" && matchLineSet[i] {
@@ -325,6 +344,10 @@ func (m Model) viewLogs() string {
 				ui.FooterKeyStyle.Render("/") + ui.FooterDescStyle.Render(" search") + "  " +
 				ui.FooterKeyStyle.Render("t") + ui.FooterDescStyle.Render(" timestamps") + "  " +
 				ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" back")
+		}
+		if m.logHorizontalOffset > 0 {
+			footer += "  " + ui.FooterKeyStyle.Render("h/l") +
+				ui.FooterDescStyle.Render(" pan")
 		}
 		b.WriteString(m.renderFooterLine(footer))
 	}

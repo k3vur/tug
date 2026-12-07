@@ -304,8 +304,19 @@ func TestCompactLogsClipLongLines(t *testing.T) {
 	m.logLines = []string{strings.Repeat("x", 200)}
 	view := m.View()
 	assertLinesFit(t, view, 30)
-	if !strings.Contains(view, "…") {
-		t.Errorf("long compact log line should be clipped with an ellipsis, got:\n%s", view)
+	// Long lines are pannable now: each window shows a full-width slice of
+	// the line, and horizontal panning reveals the hidden suffix.
+	for _, off := range []int{0, 8, 170} {
+		m.logHorizontalOffset = off
+		v := m.View()
+		assertLinesFit(t, v, 30)
+		if !strings.Contains(v, strings.Repeat("x", 30)) {
+			t.Errorf("offset %d: expected a full-width row of x's, got:\n%s", off, v)
+		}
+	}
+	m.logHorizontalOffset = 170
+	if got := strings.TrimSpace(strings.Split(m.View(), "\n")[1]); got != strings.Repeat("x", 30) {
+		t.Errorf("panned suffix should still show 30 cells of x, got %q", got)
 	}
 }
 
