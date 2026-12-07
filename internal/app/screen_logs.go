@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -75,6 +76,11 @@ func (m Model) handleLogKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "w":
+		if m.compact() {
+			m.notification = "Wrapping needs 60+ columns"
+			m.notificationLvl = "info"
+			return m, clearNotificationAfter(3 * time.Second)
+		}
 		m.logWrap = !m.logWrap
 		return m, nil
 	case "t":
@@ -203,12 +209,13 @@ func (m Model) viewLogs() string {
 	headerText := "LOGS: " + name
 	headerRendered := ui.OverlayHeaderStyle.Render(headerText)
 	rightHeader := followIndicator + scrollInfo
-	rightWidth := lipgloss.Width(rightHeader)
-	spacing := max(1, m.width-lipgloss.Width(headerRendered)-rightWidth-1)
-	b.WriteString(headerRendered + strings.Repeat(" ", spacing) + rightHeader)
+	spacing := max(0, m.width-lipgloss.Width(headerRendered)-lipgloss.Width(rightHeader)-1)
+	b.WriteString(clipToWidth(headerRendered+strings.Repeat(" ", spacing)+rightHeader, m.width))
 	b.WriteString("\n")
-	b.WriteString(ui.TitleBarRuleStyle.Render(strings.Repeat("─", m.width)))
-	b.WriteString("\n")
+	if !m.compact() {
+		b.WriteString(ui.TitleBarRuleStyle.Render(strings.Repeat("─", m.width)))
+		b.WriteString("\n")
+	}
 
 	// Clamp offset
 	offset := m.logOffset
@@ -253,8 +260,8 @@ func (m Model) viewLogs() string {
 			} else {
 				line = humanizeTimestamp(line)
 			}
-			if !m.logWrap && len(line) > m.width {
-				line = line[:m.width-1] + "…"
+			if (m.compact() || !m.logWrap) && lipgloss.Width(line) > m.width {
+				line = truncateToWidth(line, m.width)
 			}
 			// Highlight search matches (takes precedence over level coloring)
 			if m.logSearchText != "" && matchLineSet[i] {
@@ -288,7 +295,7 @@ func (m Model) viewLogs() string {
 		} else if m.logSearchText != "" {
 			searchInfo = ui.ErrorStyle.Render(" (no matches)")
 		}
-		b.WriteString(m.logSearchInput.View() + searchInfo)
+		b.WriteString(clipToWidth(m.logSearchInput.View()+searchInfo, m.width))
 	case m.logSearchText != "":
 		searchStatus := ui.FooterKeyStyle.Render("/") +
 			ui.FilterInputStyle.Render(m.logSearchText)
@@ -302,14 +309,24 @@ func (m Model) viewLogs() string {
 		searchStatus += "  " + ui.FooterKeyStyle.Render("n") + ui.FooterDescStyle.Render("/") +
 			ui.FooterKeyStyle.Render("N") + ui.FooterDescStyle.Render(" next/prev") +
 			"  " + ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" clear")
-		b.WriteString(ui.FooterStyle.Render(searchStatus))
+		b.WriteString(m.renderFooterLine(searchStatus))
+	case m.notification != "":
+		b.WriteString(m.renderFooterLine(ui.NotifStyle(m.notificationLvl).Render(m.notification)))
 	default:
-		footer := ui.FooterKeyStyle.Render("f") + ui.FooterDescStyle.Render(" follow") + "  " +
-			ui.FooterKeyStyle.Render("w") + ui.FooterDescStyle.Render(" wrap") + "  " +
-			ui.FooterKeyStyle.Render("/") + ui.FooterDescStyle.Render(" search") + "  " +
-			ui.FooterKeyStyle.Render("t") + ui.FooterDescStyle.Render(" timestamps") + "  " +
-			ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" back")
-		b.WriteString(ui.FooterStyle.Render(footer))
+		var footer string
+		if m.compact() {
+			footer = ui.FooterKeyStyle.Render("f") + ui.FooterDescStyle.Render(" follow  ") +
+				ui.FooterKeyStyle.Render("/") + ui.FooterDescStyle.Render(" search  ") +
+				ui.FooterKeyStyle.Render("t") + ui.FooterDescStyle.Render(" time  ") +
+				ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" back")
+		} else {
+			footer = ui.FooterKeyStyle.Render("f") + ui.FooterDescStyle.Render(" follow") + "  " +
+				ui.FooterKeyStyle.Render("w") + ui.FooterDescStyle.Render(" wrap") + "  " +
+				ui.FooterKeyStyle.Render("/") + ui.FooterDescStyle.Render(" search") + "  " +
+				ui.FooterKeyStyle.Render("t") + ui.FooterDescStyle.Render(" timestamps") + "  " +
+				ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" back")
+		}
+		b.WriteString(m.renderFooterLine(footer))
 	}
 
 	return b.String()

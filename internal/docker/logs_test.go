@@ -101,7 +101,7 @@ func TestStreamTTYLogs_StreamField(t *testing.T) {
 // buildMuxFrame creates a Docker multiplexed log frame.
 // streamType: 1 = stdout, 2 = stderr
 func buildMuxFrame(streamType byte, payload string) []byte {
-	header := make([]byte, 8)
+	header := make([]byte, 8, 8+len(payload))
 	header[0] = streamType
 	binary.BigEndian.PutUint32(header[4:8], uint32(len(payload)))
 	return append(header, []byte(payload)...)

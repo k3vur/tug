@@ -146,14 +146,56 @@ remains readable regardless of the status color.
 
 The layout adapts to terminal width:
 
+| Terminal Width | Layout                                                    |
+|----------------|-----------------------------------------------------------|
+| >= 60 cols     | Table (visible columns below)                              |
+| 24-59 cols     | Compact two-line cards (name/state, image/CPU/mem)         |
+| < 24 cols      | Fitted "terminal too small" message                        |
+
+Heights below 4 rows show the same fitted message. An initial `0x0` size
+renders nothing until the first resize event arrives.
+
+Table columns by width:
+
 | Terminal Width | Visible Columns                             |
 |----------------|---------------------------------------------|
 | >= 120 cols    | NAME, IMAGE, STATUS, PORTS, CPU, MEM, UP    |
 | 100-119 cols   | NAME, IMAGE, STATUS, PORTS, UP              |
 | 80-99 cols     | NAME, IMAGE, STATUS, UP                     |
-| < 80 cols      | NAME, STATUS, UP                            |
+| < 80 cols      | NAME, IMAGE, STATUS                         |
 
 The ID column is hidden by default but can be toggled with `i`.
+
+#### Compact mode (24-59 columns)
+
+Designed for phone SSH sessions. Each container takes exactly two rows:
+
+```text
+TUG  home-lab                       2/3
+> postgres-db                     exited
+  postgres:16                      -- --
+  web-server                     running
+  nginx:1.27                    0.3% 41M
+
+ l logs  enter info  ? help
+```
+
+- One-line header: `TUG <context> <running>/<total>`. The context truncates
+  first; the counts are preserved.
+- Row 1: cursor, name, right-aligned state (or pending action).
+- Row 2: image (or short ID with `i`), right-aligned CPU and memory.
+- Ports, uptime, and status-group separators are omitted; inspect shows the
+  details. Stopped containers show `--` for CPU and memory.
+- Footer priority: active input, notification, filter/running-only indicator,
+  then the short hints.
+- Page up/down move by half the visible card count. The selected card is kept
+  fully visible on resize.
+
+All other screens (logs, inspect, help, dialogs, disconnected views) are
+clipped, wrapped, or scrolled to the terminal width. In compact mode the log
+viewer shows one logical line per row and clips long lines; `w` explains that
+wrapping needs 60+ columns. Help becomes a stacked, scrollable list (`j`/`k`,
+`g`/`G`, `Ctrl-d`/`Ctrl-u`).
 
 ---
 
@@ -294,7 +336,9 @@ Triggered by pressing `l` on a selected container.
   `G` (jump to end) re-enables it.
 - Pressing `/` opens a search bar. Matches are highlighted in yellow.
   `n` goes to next match, `N` goes to previous.
-- Pressing `w` toggles line wrapping (default: ON).
+- Pressing `w` toggles line wrapping (default: ON). Terminals narrower than
+  60 columns always clip long lines one per row; `w` then reports that
+  wrapping needs 60+ columns.
 - Pressing `t` toggles timestamp display.
 - The log buffer holds the **last 10,000 lines** in memory. Older lines are
   discarded.

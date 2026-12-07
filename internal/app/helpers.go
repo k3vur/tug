@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/k3vur/tug/internal/docker"
 )
 
@@ -54,6 +55,72 @@ func (m Model) openShell(c *docker.ContainerInfo) (tea.Model, tea.Cmd) {
 		}
 		return ContainerActionMsg{Action: "shell", ContainerID: c.ID, Name: c.Name}
 	})
+}
+
+// Layout helpers
+
+// truncateToWidth truncates plain text to fit within maxWidth display columns,
+// appending "…" if truncated. Uses rune iteration for correct multi-byte handling.
+func truncateToWidth(s string, maxWidth int) string {
+	if maxWidth <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) <= maxWidth {
+		return s
+	}
+	var b strings.Builder
+	w := 0
+	for _, r := range s {
+		rw := lipgloss.Width(string(r))
+		if w+rw > maxWidth-1 { // leave room for "…"
+			break
+		}
+		b.WriteRune(r)
+		w += rw
+	}
+	b.WriteString("…")
+	return b.String()
+}
+
+// padToWidth fits plain text to exactly w display cells.
+func padToWidth(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	s = truncateToWidth(s, w)
+	return s + strings.Repeat(" ", max(0, w-lipgloss.Width(s)))
+}
+
+// clipToWidth truncates rendered (possibly styled) content to w display cells.
+func clipToWidth(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	return lipgloss.NewStyle().MaxWidth(w).Render(s)
+}
+
+// wrapToWidth word-wraps rendered content to w display cells without padding.
+func wrapToWidth(s string, w int) []string {
+	if w <= 0 {
+		return nil
+	}
+	lines := strings.Split(lipgloss.NewStyle().Width(w).Render(s), "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " ")
+	}
+	return lines
+}
+
+// fitBox centers content in a width×height box, wrapping to width.
+func fitBox(content string, width, height int) string {
+	lines := wrapToWidth(content, max(1, width-1))
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	return lipgloss.NewStyle().
+		Width(width).Height(height).MaxWidth(width).
+		Align(lipgloss.Center, lipgloss.Center).
+		Render(strings.Join(lines, "\n"))
 }
 
 // Utility functions

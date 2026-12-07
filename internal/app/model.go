@@ -42,10 +42,13 @@ type ConfirmAction struct {
 	Name        string
 }
 
-// Minimum terminal dimensions for usable display.
+// Terminal layout breakpoints: the table layout needs compactWidth columns,
+// below which the compact card layout is used. Below the emergency floor no
+// UI fits at all.
 const (
-	minWidth  = 60
-	minHeight = 10
+	compactWidth       = 60
+	emergencyMinWidth  = 24
+	emergencyMinHeight = 4
 )
 
 // Operational constants.
@@ -106,6 +109,9 @@ type Model struct {
 	inspectOffset     int
 	inspectData       *InspectData
 	inspectShowSecret bool
+
+	// Help scroll state
+	helpOffset int
 
 	// Log search state
 	logSearching     bool
@@ -195,6 +201,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		// Constrain text inputs so soft keyboards and long queries cannot
+		// force the footer to overflow.
+		inputWidth := max(8, m.width-4)
+		m.filterInput.Width = inputWidth
+		m.commandInput.Width = inputWidth
+		m.logSearchInput.Width = inputWidth
 		return m, nil
 
 	case ConnOKMsg:
@@ -424,9 +436,22 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case ScreenInspect:
 		return m.handleInspectKey(msg)
 	case ScreenHelp:
-		if msg.String() == "esc" || msg.String() == "?" || msg.String() == "q" {
+		switch msg.String() {
+		case "esc", "?", "q":
 			m.screen = m.prevScreen
 			return m, nil
+		case "j", "down":
+			m.helpOffset++
+		case "k", "up":
+			m.helpOffset = max(0, m.helpOffset-1)
+		case "g", "home":
+			m.helpOffset = 0
+		case "G", "end":
+			m.helpOffset = maxHelpOffset
+		case "ctrl+d":
+			m.helpOffset += max(1, (m.height-2)/2)
+		case "ctrl+u":
+			m.helpOffset = max(0, m.helpOffset-max(1, (m.height-2)/2))
 		}
 		return m, nil
 	}
@@ -440,6 +465,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case matchKey(msg, m.keys.Help):
 		m.prevScreen = m.screen
 		m.screen = ScreenHelp
+		m.helpOffset = 0
 		return m, nil
 
 	case matchKey(msg, m.keys.Filter):
@@ -472,11 +498,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case matchKey(msg, m.keys.PageDown):
-		m.cursor = min(m.cursor+m.tableHeight()/2, max(0, len(m.filtered)-1))
+		m.cursor = min(m.cursor+max(1, m.listCapacity()/2), max(0, len(m.filtered)-1))
 		return m, nil
 
 	case matchKey(msg, m.keys.PageUp):
-		m.cursor = max(m.cursor-m.tableHeight()/2, 0)
+		m.cursor = max(m.cursor-max(1, m.listCapacity()/2), 0)
 		return m, nil
 
 	case matchKey(msg, m.keys.Logs):
@@ -592,9 +618,27 @@ func (m Model) selectedContainer() *docker.ContainerInfo {
 }
 
 func (m Model) tableHeight() int {
+	if m.compact() {
+		// Compact layout: one-line header + one-line footer, no column header.
+		return max(1, m.height-2)
+	}
 	// headerHeight() is defined in screen_main.go (varies by compact/full mode).
 	// Subtract: header area + title bar (headerHeight) + column header + footer (+2).
 	return max(1, m.height-m.headerHeight()-2)
+}
+
+// compact reports whether the terminal is too narrow for the table layout.
+func (m Model) compact() bool {
+	return m.width < compactWidth
+}
+
+// listCapacity returns how many container rows fit in the list area. Compact
+// cards are two lines tall, so half as many fit.
+func (m Model) listCapacity() int {
+	if m.compact() {
+		return max(1, m.tableHeight()/2)
+	}
+	return m.tableHeight()
 }
 
 func (m Model) logViewHeight() int {
@@ -616,7 +660,7 @@ func (m Model) View() string {
 		return ""
 	}
 
-	if m.width < minWidth || m.height < minHeight {
+	if m.width < emergencyMinWidth || m.height < emergencyMinHeight {
 		return m.viewTooSmall()
 	}
 

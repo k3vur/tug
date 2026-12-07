@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -70,70 +69,87 @@ var helpRight = []helpSection{
 
 const helpKeyWidth = 16
 
-func renderHelpSection(s helpSection) string {
-	var b strings.Builder
-	b.WriteString(ui.TableHeaderStyle.Render("  "+s.title) + "\n")
+// maxHelpOffset is a safety cap for the help scroll offset.
+const maxHelpOffset = 500
+
+// renderHelpSection renders one help section as lines fitted to width.
+func renderHelpSection(s helpSection, width int) []string {
+	keyW := min(helpKeyWidth, max(6, width/2))
+	lines := []string{ui.TableHeaderStyle.Render("  " + s.title)}
 	for _, e := range s.entries {
-		key := ui.ShortcutKeyStyle.Render("  " + e.key)
+		key := "  " + e.key
 		keyWidth := lipgloss.Width(key)
-		pad := ""
-		if keyWidth < helpKeyWidth {
-			pad = strings.Repeat(" ", helpKeyWidth-keyWidth)
+		if keyWidth >= keyW {
+			// Key takes the line; description goes on the next line(s).
+			lines = append(lines, ui.ShortcutKeyStyle.Render(key))
+			for _, w := range wrapToWidth(e.desc, max(4, width-4)) {
+				lines = append(lines, "    "+ui.ShortcutDescStyle.Render(w))
+			}
+			continue
 		}
-		fmt.Fprintf(&b, "%s%s %s\n", key, pad, ui.ShortcutDescStyle.Render(e.desc))
+		wrapped := wrapToWidth(e.desc, max(4, width-keyW-1))
+		lines = append(lines, ui.ShortcutKeyStyle.Render(key)+
+			strings.Repeat(" ", keyW-keyWidth)+" "+ui.ShortcutDescStyle.Render(wrapped[0]))
+		for _, w := range wrapped[1:] {
+			lines = append(lines, strings.Repeat(" ", keyW+1)+ui.ShortcutDescStyle.Render(w))
+		}
 	}
-	return b.String()
+	return lines
 }
 
 func (m Model) viewHelp() string {
-	var b strings.Builder
+	viewH := max(1, m.height-2)
 
-	b.WriteString(ui.OverlayHeaderStyle.Render("HELP"))
-	b.WriteString("\n")
-	b.WriteString(ui.TitleBarRuleStyle.Render(strings.Repeat("─", m.width)))
-	b.WriteString("\n")
-
-	// Build left and right columns
-	var leftCol, rightCol strings.Builder
-	for i, s := range helpLeft {
-		if i > 0 {
-			leftCol.WriteString("\n")
-		}
-		leftCol.WriteString(renderHelpSection(s))
-	}
-	for i, s := range helpRight {
-		if i > 0 {
-			rightCol.WriteString("\n")
-		}
-		rightCol.WriteString(renderHelpSection(s))
-	}
-
-	// Join side by side or stacked depending on width
-	colWidth := max(30, m.width/2-2)
-	leftStyle := lipgloss.NewStyle().Width(colWidth)
-	rightStyle := lipgloss.NewStyle().Width(colWidth)
-
-	if m.width >= 70 {
-		b.WriteString(lipgloss.JoinHorizontal(lipgloss.Top,
-			leftStyle.Render(leftCol.String()),
-			rightStyle.Render(rightCol.String()),
-		))
+	var lines []string
+	if m.width >= 70 && !m.compact() {
+		colWidth := max(30, m.width/2-2)
+		left := renderHelpSections(helpLeft, colWidth)
+		right := renderHelpSections(helpRight, colWidth)
+		joined := lipgloss.JoinHorizontal(lipgloss.Top,
+			lipgloss.NewStyle().Width(colWidth).Render(strings.Join(left, "\n")),
+			lipgloss.NewStyle().Width(colWidth).Render(strings.Join(right, "\n")),
+		)
+		lines = strings.Split(joined, "\n")
 	} else {
-		// Narrow: stack vertically
-		b.WriteString(leftCol.String())
-		b.WriteString("\n")
-		b.WriteString(rightCol.String())
+		lines = renderHelpSections(helpLeft, m.width)
+		for _, s := range helpRight {
+			lines = append(lines, "")
+			lines = append(lines, renderHelpSection(s, m.width)...)
+		}
 	}
 
-	// Fill remaining space
-	content := b.String()
-	contentLines := strings.Count(content, "\n")
-	for i := contentLines; i < m.height-1; i++ {
+	offset := min(max(0, m.helpOffset), max(0, len(lines)-viewH))
+
+	var b strings.Builder
+	b.WriteString(clipToWidth(ui.OverlayHeaderStyle.Render("HELP"), m.width))
+	b.WriteString("\n")
+	end := min(offset+viewH, len(lines))
+	for i := offset; i < end; i++ {
+		b.WriteString(clipToWidth(lines[i], m.width))
+		b.WriteString("\n")
+	}
+	for i := end - offset; i < viewH; i++ {
 		b.WriteString("\n")
 	}
 
-	footer := ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" close") + "  " +
+	footer := ui.FooterKeyStyle.Render("j/k") + ui.FooterDescStyle.Render(" scroll  ") +
+		ui.FooterKeyStyle.Render("Esc") + ui.FooterDescStyle.Render(" close  ") +
 		ui.FooterKeyStyle.Render("q") + ui.FooterDescStyle.Render(" quit")
-	b.WriteString(ui.FooterStyle.Render(footer))
+	if scrollInfo := formatScrollPosition(offset, len(lines), viewH); scrollInfo != "" {
+		footer = ui.FooterDescStyle.Render(scrollInfo) + "  " + footer
+	}
+	b.WriteString(m.renderFooterLine(footer))
 	return b.String()
+}
+
+// renderHelpSections renders consecutive sections separated by a blank line.
+func renderHelpSections(sections []helpSection, width int) []string {
+	var lines []string
+	for i, s := range sections {
+		if i > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, renderHelpSection(s, width)...)
+	}
+	return lines
 }

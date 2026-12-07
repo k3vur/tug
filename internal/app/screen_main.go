@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/k3vur/tug/internal/docker"
 	"github.com/k3vur/tug/internal/ui"
 )
 
@@ -21,6 +22,10 @@ func (m Model) headerHeight() int {
 }
 
 func (m Model) viewMain() string {
+	if m.compact() {
+		return m.viewMainCompact()
+	}
+
 	var b strings.Builder
 
 	b.WriteString(m.renderHeader())
@@ -99,6 +104,145 @@ func (m Model) viewMain() string {
 	return b.String()
 }
 
+// viewMainCompact renders the two-line card list used on narrow terminals.
+func (m Model) viewMainCompact() string {
+	var b strings.Builder
+
+	b.WriteString(m.renderCompactHeader())
+	b.WriteString("\n")
+
+	rows := m.tableHeight()
+	startIdx := max(0, m.cursor-m.listCapacity()+1)
+	used := 0
+
+	if len(m.filtered) == 0 {
+		msg := "No containers found."
+		if !m.showStopped {
+			msg = "No running containers. a: show all"
+		}
+		b.WriteString(clipToWidth(ui.FooterDescStyle.Render(msg), m.width))
+		b.WriteString("\n")
+		used = 1
+	} else {
+		for i := startIdx; i < len(m.filtered) && used < rows-1; i++ {
+			b.WriteString(m.renderCompactCard(i, i == m.cursor))
+			b.WriteString("\n")
+			used += 2 // exactly two physical lines per card
+		}
+	}
+	for ; used < rows; used++ {
+		b.WriteString("\n")
+	}
+
+	if m.shellErr != nil {
+		return m.overlayShellErr(b.String())
+	}
+	if m.confirm != nil {
+		return m.overlayConfirm(b.String())
+	}
+
+	switch {
+	case m.filtering:
+		b.WriteString(clipToWidth(m.filterInput.View(), m.width))
+	case m.commandMode:
+		b.WriteString(clipToWidth(m.commandInput.View(), m.width))
+	default:
+		b.WriteString(m.renderCompactFooter())
+	}
+	return b.String()
+}
+
+func (m Model) renderCompactHeader() string {
+	title := ui.HeaderStyle.Render("TUG")
+	counts := ui.HeaderCountStyle.Render(fmt.Sprintf("%d/%d", m.runningCount(), len(m.containers)))
+	avail := m.width - lipgloss.Width(title) - lipgloss.Width(counts) - 2
+	if avail < 1 {
+		return clipToWidth(title+" "+counts, m.width)
+	}
+	ctx := ui.HeaderContextStyle.Render(padToWidth(m.contextName, avail))
+	return clipToWidth(title+" "+ctx+" "+counts, m.width)
+}
+
+func (m Model) renderCompactFooter() string {
+	var content string
+	switch {
+	case m.notification != "":
+		content = ui.NotifStyle(m.notificationLvl).Render(m.notification)
+	case m.filterText != "":
+		content = ui.FooterKeyStyle.Render("~") + ui.FilterInputStyle.Render(m.filterText) +
+			"  " + ui.FooterKeyStyle.Render("esc") + ui.FooterDescStyle.Render(" clear")
+	case !m.showStopped:
+		content = ui.WarnStyle.Render("[RUNNING]")
+	default:
+		if m.width < 30 {
+			content = ui.FooterKeyStyle.Render("l") + ui.FooterDescStyle.Render(" logs  ") +
+				ui.FooterKeyStyle.Render("?") + ui.FooterDescStyle.Render(" help")
+			break
+		}
+		content = ui.FooterKeyStyle.Render("l") + ui.FooterDescStyle.Render(" logs  ") +
+			ui.FooterKeyStyle.Render("enter") + ui.FooterDescStyle.Render(" info  ") +
+			ui.FooterKeyStyle.Render("?") + ui.FooterDescStyle.Render(" help")
+	}
+	return m.renderFooterLine(content)
+}
+
+// renderFooterLine renders content as the single footer line, clipped to the
+// terminal width.
+func (m Model) renderFooterLine(content string) string {
+	return ui.FooterStyle.Render(clipToWidth(content, max(0, m.width-2)))
+}
+
+// renderCompactCard renders one container as exactly two lines: name and state
+// on top, image and resources below. The row background is composed into every
+// segment rather than wrapped around them, so the highlight stays one block.
+func (m Model) renderCompactCard(idx int, selected bool) string {
+	values, styles, _ := m.rowValues(&m.filtered[idx], selected)
+
+	base := lipgloss.NewStyle()
+	switch {
+	case selected:
+		base = ui.SelectedRowStyle
+	case idx%2 == 1:
+		base = ui.AltRowStyle
+	}
+	cell := func(key, text string) string {
+		return styles[key].Inherit(base).Render(text)
+	}
+
+	status := values["STATUS"]
+	statusWidth := lipgloss.Width(status)
+	nameWidth := m.width - 2 - statusWidth - 1
+	if statusWidth > 0 && nameWidth < 3 {
+		status, statusWidth = "", 0
+		nameWidth = m.width - 2
+	}
+
+	cursor := base.Render("  ")
+	if selected {
+		cursor = ui.CursorStyle.Inherit(base).Render("> ")
+	}
+	line1 := cursor + cell("NAME", padToWidth(values["NAME"], nameWidth))
+	if statusWidth > 0 {
+		line1 += base.Render(" ") + cell("STATUS", status)
+	}
+
+	imageKey := "IMAGE"
+	if m.showID {
+		imageKey = "ID"
+	}
+	line2 := base.Render("  ")
+	rightWidth := lipgloss.Width(values["CPU"]) + 1 + lipgloss.Width(values["MEM"])
+	if imageWidth := m.width - 2 - rightWidth - 1; imageWidth > 0 {
+		line2 += cell(imageKey, padToWidth(values[imageKey], imageWidth)) +
+			base.Render(" ") + cell("CPU", values["CPU"]) +
+			base.Render(" ") + cell("MEM", values["MEM"])
+	} else {
+		line2 += cell(imageKey, padToWidth(values[imageKey], m.width-2))
+	}
+
+	return clipToWidth(line1, m.width) + "\n" + clipToWidth(line2, m.width)
+}
+
 func (m Model) runningCount() int {
 	n := 0
 	for _, c := range m.containers {
@@ -126,7 +270,7 @@ func (m Model) renderTitleBar() string {
 	ruleWidth := max(0, m.width-titleWidth-1)
 	rule := ui.TitleBarRuleStyle.Render(" " + strings.Repeat("─", ruleWidth))
 
-	return title + rule
+	return clipToWidth(title+rule, m.width)
 }
 
 func (m Model) renderHeader() string {
@@ -141,7 +285,7 @@ func (m Model) renderHeader() string {
 
 	spaces1 := max(1, (m.width/2)-lipgloss.Width(title)-lipgloss.Width(ctx)/2)
 	spaces2 := max(1, m.width-lipgloss.Width(title)-spaces1-lipgloss.Width(ctx)-lipgloss.Width(count))
-	return title + strings.Repeat(" ", spaces1) + ctx + strings.Repeat(" ", spaces2) + count
+	return clipToWidth(title+strings.Repeat(" ", spaces1)+ctx+strings.Repeat(" ", spaces2)+count, m.width)
 }
 
 func (m Model) renderColumnHeader() string {
@@ -211,63 +355,11 @@ func isContainerAlive(state string) bool {
 func (m Model) renderRow(idx int, selected bool) string {
 	c := &m.filtered[idx]
 	cols := m.visibleColumns()
-	stats := m.statsCache[c.ID]
-	alive := isContainerAlive(c.State)
+	values, styles, _ := m.rowValues(c, selected)
 
-	// Check for pending action on this container
-	pendingAction := m.pendingActions[c.ID]
-
-	values := make(map[string]string)
-	values["NAME"] = c.Name
-	values["IMAGE"] = c.Image
-	if pendingAction != "" {
-		values["STATUS"] = pendingAction
-	} else {
-		values["STATUS"] = c.State
-	}
-	values["PORTS"] = c.Ports
-	values["ID"] = c.ShortID
-
-	// Show stats and uptime only for alive containers
-	if alive {
-		values["CPU"] = fmt.Sprintf("%.1f%%", stats.CPUPercent)
-		values["MEM"] = formatBytes(stats.MemUsage)
-		values["UPTIME"] = formatDuration(time.Since(c.Created))
-	} else {
-		values["CPU"] = "--"
-		values["MEM"] = "--"
-		values["UPTIME"] = "--"
-	}
-
-	styledValues := make(map[string]string)
-	for k, v := range values {
-		switch k {
-		case "STATUS":
-			if pendingAction != "" {
-				spinner := spinnerFrames[m.spinnerFrame%len(spinnerFrames)]
-				styledValues[k] = ui.WarnStyle.Render(spinner + " " + v)
-			} else {
-				styledValues[k] = ui.StatusStyle(c.State).Render(v)
-			}
-		case "CPU":
-			if alive {
-				styledValues[k] = ui.ResourceStyle(stats.CPUPercent).Render(v)
-			} else {
-				styledValues[k] = ui.DimTextStyle.Render(v)
-			}
-		case "MEM":
-			if alive {
-				styledValues[k] = ui.ResourceStyle(stats.MemPercent).Render(v)
-			} else {
-				styledValues[k] = ui.DimTextStyle.Render(v)
-			}
-		default:
-			if !alive && !selected {
-				styledValues[k] = ui.DimRowStyle.Render(v)
-			} else {
-				styledValues[k] = v
-			}
-		}
+	styledValues := make(map[string]string, len(styles))
+	for k, st := range styles {
+		styledValues[k] = st.Render(values[k])
 	}
 
 	cursor := "  "
@@ -286,24 +378,62 @@ func (m Model) renderRow(idx int, selected bool) string {
 	return cursor + row
 }
 
-// truncateToWidth truncates s to fit within maxWidth display columns,
-// appending "…" if truncated. Uses rune iteration for correct multi-byte handling.
-func truncateToWidth(s string, maxWidth int) string {
-	if lipgloss.Width(s) <= maxWidth {
-		return s
+// rowValues computes the plain values and per-cell styles for one container
+// row. It is the single source of truth for pending, alive and stats rendering.
+func (m Model) rowValues(c *docker.ContainerInfo, selected bool) (values map[string]string, styles map[string]lipgloss.Style, alive bool) {
+	stats := m.statsCache[c.ID]
+	alive = isContainerAlive(c.State)
+
+	// Check for pending action on this container
+	pendingAction := m.pendingActions[c.ID]
+
+	values = make(map[string]string)
+	values["NAME"] = c.Name
+	values["IMAGE"] = c.Image
+	if pendingAction != "" {
+		values["STATUS"] = spinnerFrames[m.spinnerFrame%len(spinnerFrames)] + " " + pendingAction
+	} else {
+		values["STATUS"] = c.State
 	}
-	var b strings.Builder
-	w := 0
-	for _, r := range s {
-		rw := lipgloss.Width(string(r))
-		if w+rw > maxWidth-1 { // leave room for "…"
-			break
-		}
-		b.WriteRune(r)
-		w += rw
+	values["PORTS"] = c.Ports
+	values["ID"] = c.ShortID
+
+	// Show stats and uptime only for alive containers
+	if alive {
+		values["CPU"] = fmt.Sprintf("%.1f%%", stats.CPUPercent)
+		values["MEM"] = formatBytes(stats.MemUsage)
+		values["UPTIME"] = formatDuration(time.Since(c.Created))
+	} else {
+		values["CPU"] = "--"
+		values["MEM"] = "--"
+		values["UPTIME"] = "--"
 	}
-	b.WriteString("…")
-	return b.String()
+
+	textStyle := lipgloss.NewStyle()
+	if !alive && !selected {
+		textStyle = ui.DimRowStyle
+	}
+	styles = map[string]lipgloss.Style{
+		"NAME":   textStyle,
+		"IMAGE":  textStyle,
+		"PORTS":  textStyle,
+		"ID":     textStyle,
+		"UPTIME": textStyle,
+	}
+	if pendingAction != "" {
+		styles["STATUS"] = ui.WarnStyle
+	} else {
+		styles["STATUS"] = ui.StatusStyle(c.State)
+	}
+	if alive {
+		styles["CPU"] = ui.ResourceStyle(stats.CPUPercent)
+		styles["MEM"] = ui.ResourceStyle(stats.MemPercent)
+	} else {
+		styles["CPU"] = ui.DimTextStyle
+		styles["MEM"] = ui.DimTextStyle
+	}
+
+	return values, styles, alive
 }
 
 func (m Model) formatRow(cols []column, values, styledValues map[string]string) string {
@@ -389,7 +519,12 @@ func (m Model) renderFooter() string {
 
 	leftWidth := lipgloss.Width(left)
 	rightWidth := lipgloss.Width(right)
-	spacing := max(1, m.width-leftWidth-rightWidth-2)
+	inner := max(0, m.width-2)
+	if leftWidth+rightWidth > inner {
+		left = ""
+		leftWidth = 0
+	}
+	line := left + strings.Repeat(" ", max(0, inner-leftWidth-rightWidth)) + right
 
-	return ui.FooterStyle.Render(left + strings.Repeat(" ", spacing) + right)
+	return m.renderFooterLine(line)
 }
